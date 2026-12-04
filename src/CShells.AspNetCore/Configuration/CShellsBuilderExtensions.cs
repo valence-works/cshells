@@ -324,8 +324,10 @@ public static class CShellsBuilderExtensions
         /// <para>
         /// This is a convenience method that combines <see cref="WithAuthentication"/> and <see cref="WithAuthorization"/>.
         /// Shells that register their own authentication schemes then get <c>UseAuthentication</c>
-        /// and <c>UseAuthorization</c> at the head of the per-shell pipeline composed by
-        /// <c>MapShells()</c>. Shells without schemes are unchanged and keep serving anonymous requests.
+        /// at the head of the per-shell pipeline composed by <c>MapShells()</c>.
+        /// <c>UseAuthorization</c> is added immediately after it only when that shell also
+        /// registered an authorization policy provider. Shells without schemes are unchanged
+        /// and keep serving anonymous requests.
         /// </para>
         /// </remarks>
         /// <example>
@@ -337,10 +339,12 @@ public static class CShellsBuilderExtensions
         ///     .WithAuthenticationAndAuthorization()
         /// );
         ///
-        /// // In middleware pipeline — host auth may run before or after MapShells();
-        /// // each shell that registered schemes authenticates inside its own pipeline.
+        /// // Shell resolution must run before host UseAuthorization when policies
+        /// // live only in the shell: an upstream challenge cannot be undone later.
         /// app.UseRouting();
         /// app.MapShells();
+        /// app.UseAuthentication();
+        /// app.UseAuthorization();
         /// </code>
         /// </example>
         public CShellsBuilder WithAuthenticationAndAuthorization()

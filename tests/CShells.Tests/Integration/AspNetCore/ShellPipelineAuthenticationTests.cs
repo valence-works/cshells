@@ -62,6 +62,29 @@ public class ShellPipelineAuthenticationTests
         Assert.Equal("open", await response.Content.ReadAsStringAsync());
     }
 
+    [Fact(DisplayName = "Injected UseAuthorization denies anonymous access when the host omits it")]
+    public async Task AnonymousRequest_AuthorizedEndpoint_WithoutHostUseAuthorization_IsUnauthorized()
+    {
+        await using var host = new EndpointAuthHost();
+
+        using var response = await host.Client.GetAsync("/api/secret");
+
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+    }
+
+    [Fact(DisplayName = "Injected UseAuthorization serves an authenticated request when the host omits it")]
+    public async Task AuthenticatedRequest_AuthorizedEndpoint_WithoutHostUseAuthorization_IsServed()
+    {
+        await using var host = new EndpointAuthHost();
+
+        using var request = new HttpRequestMessage(HttpMethod.Get, "/api/secret");
+        request.Headers.Add(TestHeaderAuthHandler.HeaderName, "bob");
+        using var response = await host.Client.SendAsync(request);
+
+        response.EnsureSuccessStatusCode();
+        Assert.Equal("bob", await response.Content.ReadAsStringAsync());
+    }
+
     /// <summary>
     /// Modular host: <c>MapShells()</c> first, host authentication afterwards. Protected
     /// endpoints live in the <c>secured</c> shell; the <c>open</c> shell has no auth feature.
@@ -92,6 +115,46 @@ public class ShellPipelineAuthenticationTests
             // Same order as Elsa.ModularServer.Web: host auth is too late for shell middleware.
             _app.UseAuthentication();
             _app.UseAuthorization();
+            _app.Start();
+
+            Client = _app.GetTestClient();
+        }
+
+        public HttpClient Client { get; }
+
+        public async ValueTask DisposeAsync()
+        {
+            Client.Dispose();
+            await _app.StopAsync();
+            await _app.DisposeAsync();
+        }
+    }
+
+    /// <summary>
+    /// Shell with schemes and authorization but no middleware feature. The host does not
+    /// call <c>UseAuthorization</c>, so a 401 on <c>RequireAuthorization</c> can only come
+    /// from the pipeline CShells composed.
+    /// </summary>
+    private sealed class EndpointAuthHost : IAsyncDisposable
+    {
+        private readonly WebApplication _app;
+
+        public EndpointAuthHost()
+        {
+            var builder = WebApplication.CreateBuilder();
+            builder.Logging.ClearProviders();
+            builder.WebHost.UseTestServer();
+            builder.Services.AddAuthentication();
+            builder.Services.AddAuthorization();
+            builder.Services.AddCShellsAspNetCore(cshells => cshells
+                .WithAuthenticationAndAuthorization()
+                .WithAssemblyContaining<AuthorizedEndpointFeature>()
+                .AddShell("api", shell => shell
+                    .WithFeature<AuthorizedEndpointFeature>()
+                    .WithConfiguration("WebRouting:Path", "api")));
+
+            _app = builder.Build();
+            _app.MapShells();
             _app.Start();
 
             Client = _app.GetTestClient();
@@ -138,6 +201,23 @@ public sealed class ProtectedShellFeature : IWebShellFeature, IMiddlewareShellFe
 
     public void MapEndpoints(IEndpointRouteBuilder endpoints, IHostEnvironment? environment) =>
         endpoints.MapGet("/resource", (HttpContext context) =>
+            Results.Text(context.User.Identity?.Name ?? "anon")).RequireAuthorization();
+}
+
+[ShellFeature("AuthorizedEndpoint")]
+public sealed class AuthorizedEndpointFeature : IWebShellFeature
+{
+    public void ConfigureServices(IServiceCollection services)
+    {
+        services
+            .AddAuthentication(TestHeaderAuthHandler.SchemeName)
+            .AddScheme<AuthenticationSchemeOptions, TestHeaderAuthHandler>(
+                TestHeaderAuthHandler.SchemeName, _ => { });
+        services.AddAuthorization();
+    }
+
+    public void MapEndpoints(IEndpointRouteBuilder endpoints, IHostEnvironment? environment) =>
+        endpoints.MapGet("/secret", (HttpContext context) =>
             Results.Text(context.User.Identity?.Name ?? "anon")).RequireAuthorization();
 }
 
