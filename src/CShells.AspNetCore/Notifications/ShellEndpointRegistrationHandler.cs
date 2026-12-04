@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using CShells.AspNetCore.Authentication;
 using CShells.AspNetCore.Features;
 using CShells.AspNetCore.Middleware;
 using CShells.AspNetCore.Routing;
@@ -334,11 +335,22 @@ public sealed class ShellEndpointRegistrationHandler :
             }
         }
 
-        if (middlewareFeatures.Count == 0)
+        var applyAuthentication = ShellPipelineAuthentication.IsConfigured(shell.ServiceProvider);
+        if (middlewareFeatures.Count == 0 && !applyAuthentication)
             return null;
 
-        _logger.LogInformation("Registering middleware for {Count} feature(s) in shell '{Shell}'",
-            middlewareFeatures.Count, shell.Descriptor);
+        if (middlewareFeatures.Count > 0)
+        {
+            _logger.LogInformation("Registering middleware for {Count} feature(s) in shell '{Shell}'",
+                middlewareFeatures.Count, shell.Descriptor);
+        }
+
+        if (applyAuthentication)
+        {
+            _logger.LogInformation(
+                "Adding authentication and authorization at the head of the pipeline for shell '{Shell}'",
+                shell.Descriptor);
+        }
 
         // Stable sort: equal Order preserves feature-dependency (discovery) order.
         var orderedFeatures = middlewareFeatures.OrderBy(f => f.Feature.Order).ToList();
@@ -356,8 +368,11 @@ public sealed class ShellEndpointRegistrationHandler :
         // for middleware in the host pipeline.
         var continuation = new ShellPipelineContinuation();
 
-        void ApplyFeatures(IApplicationBuilder target)
+        void ApplyPipeline(IApplicationBuilder target)
         {
+            if (applyAuthentication)
+                ShellPipelineAuthentication.Add(target);
+
             foreach (var (featureId, feature) in orderedFeatures)
             {
                 try
@@ -377,7 +392,7 @@ public sealed class ShellEndpointRegistrationHandler :
         {
             builder.Map(shellPathPrefix, branch =>
             {
-                ApplyFeatures(branch);
+                ApplyPipeline(branch);
 
                 // Undo exactly what Map stripped — re-apply the matched prefix segment (in its
                 // original request casing) — while preserving any Path rewrite feature middleware
@@ -398,7 +413,7 @@ public sealed class ShellEndpointRegistrationHandler :
         }
         else
         {
-            ApplyFeatures(builder);
+            ApplyPipeline(builder);
             builder.Run(context => continuation.Next(context));
         }
 

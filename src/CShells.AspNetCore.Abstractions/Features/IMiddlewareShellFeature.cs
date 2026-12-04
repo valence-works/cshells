@@ -17,11 +17,14 @@ namespace CShells.AspNetCore.Features;
 /// Middleware registered through this interface runs only for requests resolved to the
 /// feature's shell, composed into a per-shell pipeline that executes at the point where
 /// <c>MapShells()</c> was called — immediately after the shell resolution middleware has set
-/// <c>HttpContext.RequestServices</c> to a scope of the shell's service provider. If the shell
-/// has a path prefix configured (<c>WebRouting:Path</c>), the middleware additionally only runs
-/// for requests under that prefix and observes the prefix-stripped <c>PathBase</c>/<c>Path</c>;
-/// the prefix is re-applied before the rest of the host pipeline (including endpoint execution)
-/// continues, so path rewrites made by the middleware are preserved downstream.
+/// <c>HttpContext.RequestServices</c> to a scope of the shell's service provider. When the
+/// shell registered its own authentication schemes, <c>UseAuthentication</c> and
+/// <c>UseAuthorization</c> run at the head of that pipeline, before any feature middleware.
+/// If the shell has a path prefix configured (<c>WebRouting:Path</c>), the middleware
+/// additionally only runs for requests under that prefix and observes the prefix-stripped
+/// <c>PathBase</c>/<c>Path</c>; the prefix is re-applied before the rest of the host pipeline
+/// (including endpoint execution) continues, so path rewrites made by the middleware are
+/// preserved downstream.
 /// </para>
 /// </remarks>
 public interface IMiddlewareShellFeature : IShellFeature
@@ -53,8 +56,10 @@ public interface IMiddlewareShellFeature : IShellFeature
     /// Middleware registered here runs after the shell resolution middleware has set
     /// <c>HttpContext.RequestServices</c> to the shell's service provider, so any
     /// services resolved from the request will come from the correct shell scope.
-    /// Middleware types implementing <c>IMiddleware</c> are supported: CShells guarantees an
-    /// <c>IMiddlewareFactory</c> is available in the shell container.
+    /// When the shell has authentication configured, it also runs after
+    /// <c>UseAuthentication</c>/<c>UseAuthorization</c>, so <c>HttpContext.User</c> is already
+    /// populated. Middleware types implementing <c>IMiddleware</c> are supported: CShells
+    /// guarantees an <c>IMiddlewareFactory</c> is available in the shell container.
     /// </para>
     /// </remarks>
     void UseMiddleware(IApplicationBuilder app, IHostEnvironment? environment);
