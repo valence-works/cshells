@@ -14,6 +14,16 @@ public class ShellConfig
     public string Name { get; set; } = string.Empty;
 
     /// <summary>
+    /// Optional shell-local scalar declarations. An empty map enables references even without any local aliases.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Dictionary<string, object?>? Values
+    {
+        get;
+        set => field = value is null ? null : new(value, StringComparer.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
     /// Gets or sets the configured features for this shell.
     /// The preferred JSON shape is an object map whose property keys are feature names and whose values
     /// are <c>true</c>, <c>false</c>, or direct feature settings objects.

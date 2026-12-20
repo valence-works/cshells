@@ -43,7 +43,106 @@ Features with no settings use an empty object `{}`. All properties within a feat
 
 - **No duplicates**: Each feature name must appear exactly once per shell.
 - **No mixing**: A shell must use either array syntax or object-map syntax exclusively. Mixing both is rejected.
-- **Values must be objects**: In object-map syntax, each feature value must be a JSON object.
+- Each feature entry accepts a settings object, `true` for defaults, or `false` to disable it.
+
+---
+
+## Named values
+
+Declare `Values` alongside `Configuration` and `Features` to reuse a scalar within one shell. A feature receives the same typed settings it would receive from inline literals.
+
+```json
+{
+  "CShells": {
+    "Shells": {
+      "Default": {
+        "Values": {
+          "DatabaseProvider": "PostgreSql",
+          "RetryLimit": 3,
+          "TenantHost": "contoso.example.com",
+          "Tracing": true
+        },
+        "Configuration": {
+          "WebRouting": { "Host": "$value:TenantHost" }
+        },
+        "Features": {
+          "Orders": {
+            "DatabaseProvider": "$value:DatabaseProvider",
+            "MaxRetries": "$value:RetryLimit",
+            "EnableTracing": "$value:Tracing"
+          },
+          "Inventory": {
+            "DatabaseProvider": "$value:DatabaseProvider",
+            "MaxRetries": "$value:RetryLimit"
+          },
+          "Customers": { "DatabaseProvider": "$value:DatabaseProvider", "MaxRetries": 5 },
+          "Email": { "RetryPolicy": { "MaxRetries": "$value:RetryLimit" } }
+        }
+      }
+    }
+  }
+}
+```
+
+Changing `RetryLimit` updates Orders, Inventory and Email on the next activation or reload. Customers keeps its explicit limit of 5. A higher-priority provider can change just Orders by setting `CShells__Shells__Default__Features__Orders__MaxRetries` to a literal.
+
+- Use a nonblank, flat name without `:`. Lookup uses `OrdinalIgnoreCase`. Values may be strings, numbers or booleans. CShells checks unused declarations too. Empty strings are valid. A JSON null is invalid, but older configuration providers such as `Microsoft.Extensions.Configuration.Json` 9.0.11 expose it through `IConfiguration` as an empty string. Use `ShellConfig` or FluentStorage when you need to distinguish these inputs.
+- Write `$value:Name` as the entire setting, including inside arrays and nested objects. Keys and feature switches are never substituted. Embedded text such as `prefix $value:Name` stays literal.
+- Write `$$value:Name` for the literal `$value:Name`. Named strings themselves are literal. A lookup never triggers another lookup.
+- An empty `Values` object enables references. Without a declaration or inherited named values, both prefixes retain their original meaning.
+
+### Code-first defaults
+
+```csharp
+using CShells.DependencyInjection;
+
+static void ConfigureShops(CShellsBuilder builder)
+{
+    builder.ConfigureAllShells(shell => shell
+        .WithValue("DatabaseProvider", "PostgreSql")
+        .WithValue("RetryLimit", 3));
+
+    builder.AddShell("Default", shell => shell
+        .WithValue("RetryLimit", 5)
+        .WithFeature("Orders", feature => feature
+            .WithSetting("DatabaseProvider", "$value:DatabaseProvider")
+            .WithSetting("MaxRetries", "$value:RetryLimit")));
+}
+```
+
+Each shell inherits the host defaults and overrides individual aliases by name. Apply `ConfigureAllShells` with a configuration or storage provider in the same way. Choose one blueprint source for the host.
+
+### Resolution and errors
+
+CShells applies overrides, disablement and resets first. When both sections contribute the same key, the winning setting determines when it resolves.
+
+1. Shell configuration resolves during composition, so routing can use the host name before activation.
+2. Feature configuration resolves for available features after dependency expansion and before the host's optional `IShellSettingsPreparer`. Settings for unavailable features keep their original tokens. The existing preparer can still set or remove values before binding, and typed configurators run after binding.
+
+Each stage reports missing aliases together with the shell name and setting paths. The error omits configured values. A failed reload keeps the previous active generation. If the stored definition fails to compose, the ASP.NET Core route index can still use that generation’s original routing settings until it drains. Conversion and validation follow the same rules as inline settings. The map of named values is absent from the shell's effective configuration.
+
+### Editing a stored definition
+
+FluentStorage registers `IShellConfigStore` in the host. Use `CreateConfigAsync`, `ReadConfigAsync` and `UpdateConfigAsync` with `ShellConfig` to preserve authored references. The stored JSON uses the standalone shell shape with a `Name`. Editing the shared declaration updates every remaining reference. Replacing a consumer's token with a literal overrides only that setting, even when the literal equals the old shared value.
+
+```csharp
+using CShells.Configuration;
+using CShells.Lifecycle;
+
+static async Task ChangeLimitsAsync(IShellConfigStore store, IShellRegistry registry)
+{
+    var definition = await store.ReadConfigAsync("Default")
+        ?? throw new InvalidOperationException("Shell is missing.");
+    definition.Values!["RetryLimit"] = 4;
+    definition.Features.Single(f => f.Name == "Orders").Settings["MaxRetries"] = 7;
+    await store.UpdateConfigAsync(definition);
+    var result = await registry.ReloadAsync(definition.Name);
+    if (result.Error is not null)
+        throw result.Error;
+}
+```
+
+A save replaces the stored definition. Reload is a separate operation. Runtime patches and inherited defaults stay out of the authored file. The legacy manager accepts plain settings. It rejects materialized named-value snapshots and refuses to replace a stored definition that declares `Values`, even if the caller supplies fresh settings. Providers sharing an `IBlobStorage` instance coordinate these writes. Separate storage clients or processes need their own coordination because the storage abstraction has no conditional write operation.
 
 ---
 

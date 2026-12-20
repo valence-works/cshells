@@ -9,7 +9,14 @@ namespace CShells.Configuration;
 /// </summary>
 public class ShellBuilder
 {
-    private readonly ShellSettings _settings;
+    internal ShellSettings Settings { get; }
+    internal ShellValueReferences References { get; } = new();
+
+    internal void Set(string key, object value, string? feature = null)
+    {
+        Settings.ConfigurationData[key] = value;
+        References.Track(key, feature);
+    }
 
     /// <summary>
     /// Initializes a new instance of the <see cref="ShellBuilder"/> class.
@@ -17,7 +24,7 @@ public class ShellBuilder
     /// <param name="id">The shell identifier.</param>
     public ShellBuilder(ShellId id)
     {
-        _settings = new ShellSettings(id);
+        Settings = new ShellSettings(id);
     }
 
     /// <summary>
@@ -34,7 +41,7 @@ public class ShellBuilder
     /// </summary>
     internal ShellBuilder(ShellSettings settings)
     {
-        _settings = Guard.Against.Null(settings);
+        Settings = Guard.Against.Null(settings);
     }
 
     /// <summary>
@@ -44,7 +51,7 @@ public class ShellBuilder
     {
         Guard.Against.Null(featureIds);
         foreach (var id in featureIds)
-            ConfigurationHelper.AddEnabledFeature(_settings, id);
+            ConfigurationHelper.AddEnabledFeature(Settings, id);
         return this;
     }
 
@@ -99,7 +106,7 @@ public class ShellBuilder
     public ShellBuilder WithFeature(string featureId)
     {
         Guard.Against.Null(featureId);
-        ConfigurationHelper.AddEnabledFeature(_settings, featureId);
+        ConfigurationHelper.AddEnabledFeature(Settings, featureId);
         return this;
     }
 
@@ -143,10 +150,10 @@ public class ShellBuilder
                     $"but received '{feature.GetType().Name}'.");
         };
 
-        if (_settings.FeatureConfigurators.TryGetValue(featureId, out var existing))
-            _settings.FeatureConfigurators[featureId] = existing + untyped;
+        if (Settings.FeatureConfigurators.TryGetValue(featureId, out var existing))
+            Settings.FeatureConfigurators[featureId] = existing + untyped;
         else
-            _settings.FeatureConfigurators[featureId] = untyped;
+            Settings.FeatureConfigurators[featureId] = untyped;
 
         return this;
     }
@@ -183,11 +190,11 @@ public class ShellBuilder
         Guard.Against.Null(featureId);
         Guard.Against.Null(configure);
 
-        ConfigurationHelper.AddEnabledFeature(_settings, featureId);
+        ConfigurationHelper.AddEnabledFeature(Settings, featureId);
 
         var settingsBuilder = new FeatureSettingsBuilder(featureId);
         configure(settingsBuilder);
-        settingsBuilder.ApplyTo(_settings.ConfigurationData);
+        settingsBuilder.ApplyTo(this);
 
         return this;
     }
@@ -199,7 +206,7 @@ public class ShellBuilder
     {
         Guard.Against.Null(feature);
 
-        ConfigurationHelper.ApplyFeatureEntries([feature], _settings);
+        ConfigurationHelper.ApplyFeatureEntries([feature], this);
 
         return this;
     }
@@ -231,6 +238,15 @@ public class ShellBuilder
     }
 
     /// <summary>
+    /// Declares a shell-local string, number or boolean. References use the entire setting value <c>$value:Alias</c>.
+    /// </summary>
+    public ShellBuilder WithValue(string alias, object value)
+    {
+        References.Add(Settings.Id.Name, alias, value);
+        return this;
+    }
+
+    /// <summary>
     /// Adds a configuration entry to the shell settings.
     /// Configuration data is used to populate the shell-scoped IConfiguration.
     /// </summary>
@@ -238,7 +254,7 @@ public class ShellBuilder
     {
         Guard.Against.Null(key);
         Guard.Against.Null(value);
-        _settings.ConfigurationData[key] = value;
+        Set(key, value);
         return this;
     }
 
@@ -250,7 +266,7 @@ public class ShellBuilder
     {
         Guard.Against.Null(configuration);
         foreach (var (key, value) in configuration)
-            _settings.ConfigurationData[key] = value;
+            Set(key, value);
         return this;
     }
 
@@ -260,20 +276,28 @@ public class ShellBuilder
     /// </summary>
     /// <param name="section">The configuration section representing a shell.</param>
     /// <returns>The builder for method chaining.</returns>
-    public ShellBuilder FromConfiguration(IConfigurationSection section)
+    public ShellBuilder FromConfiguration(IConfigurationSection section) => Load(Guard.Against.Null(section));
+
+    internal ShellBuilder Load(IConfiguration section)
     {
-        Guard.Against.Null(section);
+        // Exists() alone cannot distinguish an empty JSON object from an absent section.
+        var values = section.GetChildren().FirstOrDefault(child => child.Key.Equals("Values", StringComparison.OrdinalIgnoreCase));
+        if (values is not null)
+        {
+            if (values.Value is not null)
+                throw new InvalidOperationException($"Shell '{Settings.Id.Name}' requires a Values object.");
+            References.Declare();
+            foreach (var child in values.GetChildren())
+            {
+                if (child.GetChildren().Any())
+                    throw new InvalidOperationException($"Shell '{Settings.Id.Name}' requires a scalar for named value '{child.Key}'.");
+                References.Add(Settings.Id.Name, child.Key, child.Value);
+            }
+        }
 
-        // Load shell-level configuration first so disable/reset feature declarations can remove feature-scoped keys.
-        var configurationSection = section.GetSection("Configuration");
-        ConfigurationHelper.LoadConfigurationFromSection(configurationSection, _settings.ConfigurationData);
-
-        // Parse features from configuration (handles array and object-map forms)
-        var featuresSection = section.GetSection("Features");
-        var features = ConfigurationHelper.ParseFeaturesFromConfiguration(featuresSection, _settings.Id.Name);
-
-        ConfigurationHelper.ApplyFeatureEntries(features, _settings);
-
+        ConfigurationHelper.LoadConfigurationFromSection(section.GetSection("Configuration"), (key, value) => Set(key, value));
+        var features = ConfigurationHelper.ParseFeaturesFromConfiguration(section.GetSection("Features"), Settings.Id.Name);
+        ConfigurationHelper.ApplyFeatureEntries(features, this);
         return this;
     }
 
@@ -287,10 +311,15 @@ public class ShellBuilder
     {
         Guard.Against.Null(config);
 
-        // Apply shell-level configuration first so disable/reset feature declarations can remove feature-scoped keys.
-        ConfigurationHelper.PopulateShellConfiguration(config.Configuration, _settings.ConfigurationData);
+        if (config.Values is not null)
+        {
+            References.Declare();
+            foreach (var (alias, value) in config.Values)
+                References.Add(Settings.Id.Name, alias, value);
+        }
 
-        ConfigurationHelper.ApplyFeatureEntries(config.Features, _settings);
+        ConfigurationHelper.FlattenSettings(config.Configuration, "", (key, value) => Set(key, value));
+        ConfigurationHelper.ApplyFeatureEntries(config.Features, this);
 
         return this;
     }
@@ -298,7 +327,14 @@ public class ShellBuilder
     /// <summary>
     /// Builds the shell settings.
     /// </summary>
-    public ShellSettings Build() => _settings;
+    public ShellSettings Build()
+    {
+        if (!References.Enabled)
+            return Settings;
+
+        var snapshot = References.Snapshot(Settings);
+        return snapshot.References.Compose(snapshot.Settings);
+    }
 
     /// <summary>
     /// Implicitly converts a builder to shell settings.
@@ -341,11 +377,11 @@ public class FeatureSettingsBuilder
         return this;
     }
 
-    internal void ApplyTo(IDictionary<string, object> configurationData)
+    internal void ApplyTo(ShellBuilder builder)
     {
         foreach (var (key, value) in _settings)
         {
-            configurationData[$"{_featureName}:{key}"] = value;
+            builder.Set($"{_featureName}:{key}", value, _featureName);
         }
     }
 }

@@ -52,7 +52,7 @@ internal static class ConfigurationHelper
     /// <summary>
     /// Flattens a configuration section into key-value pairs suitable for IConfiguration.
     /// </summary>
-    public static void FlattenConfigurationSection(IConfigurationSection section, string prefix, IDictionary<string, object> target)
+    public static void FlattenConfigurationSection(IConfigurationSection section, string prefix, Action<string, object> target)
     {
         foreach (var child in section.GetChildren())
         {
@@ -65,7 +65,7 @@ internal static class ConfigurationHelper
             }
             else
             {
-                target[key] = child.Value!;
+                target(key, child.Value!);
             }
         }
     }
@@ -73,14 +73,14 @@ internal static class ConfigurationHelper
     /// <summary>
     /// Flattens a dictionary of settings into key-value pairs suitable for IConfiguration.
     /// </summary>
-    public static void FlattenSettings(Dictionary<string, object?> settings, string prefix, IDictionary<string, object> target)
+    public static void FlattenSettings(Dictionary<string, object?> settings, string prefix, Action<string, object> target)
     {
         foreach (var (key, value) in settings)
         {
             if (value == null)
                 continue;
 
-            var fullKey = $"{prefix}:{key}";
+            var fullKey = prefix.Length == 0 ? key : $"{prefix}:{key}";
 
             if (value is JsonElement jsonElement)
             {
@@ -92,7 +92,7 @@ internal static class ConfigurationHelper
             }
             else
             {
-                target[fullKey] = value;
+                target(fullKey, value);
             }
         }
     }
@@ -100,7 +100,7 @@ internal static class ConfigurationHelper
     /// <summary>
     /// Flattens a JsonElement into key-value pairs suitable for IConfiguration.
     /// </summary>
-    public static void FlattenJsonElement(JsonElement element, string prefix, IDictionary<string, object> target)
+    public static void FlattenJsonElement(JsonElement element, string prefix, Action<string, object> target)
     {
         switch (element.ValueKind)
         {
@@ -124,20 +124,20 @@ internal static class ConfigurationHelper
                 var stringValue = element.GetString();
                 if (stringValue != null)
                 {
-                    target[prefix] = stringValue;
+                    target(prefix, stringValue);
                 }
                 break;
 
             case JsonValueKind.Number:
-                target[prefix] = element.GetRawText();
+                target(prefix, element.GetRawText());
                 break;
 
             case JsonValueKind.True:
-                target[prefix] = "True";
+                target(prefix, "True");
                 break;
 
             case JsonValueKind.False:
-                target[prefix] = "False";
+                target(prefix, "False");
                 break;
 
             case JsonValueKind.Null:
@@ -169,7 +169,7 @@ internal static class ConfigurationHelper
     /// Loads shell configuration from a configuration section into ConfigurationData.
     /// Complex objects are flattened using colon-separated keys for IConfiguration compatibility.
     /// </summary>
-    public static void LoadConfigurationFromSection(IConfigurationSection configSection, IDictionary<string, object> targetConfigurationData)
+    public static void LoadConfigurationFromSection(IConfigurationSection configSection, Action<string, object> targetConfigurationData)
     {
         foreach (var section in configSection.GetChildren())
         {
@@ -185,7 +185,7 @@ internal static class ConfigurationHelper
             {
                 // Simple value
                 if (section.Value != null)
-                    targetConfigurationData[key] = section.Value;
+                    targetConfigurationData(key, section.Value);
             }
         }
     }
@@ -208,8 +208,9 @@ internal static class ConfigurationHelper
     /// <summary>
     /// Applies normalized feature entries to shell settings.
     /// </summary>
-    public static void ApplyFeatureEntries(IEnumerable<FeatureEntry> features, ShellSettings settings)
+    public static void ApplyFeatureEntries(IEnumerable<FeatureEntry> features, ShellBuilder builder)
     {
+        var settings = builder.Settings;
         foreach (var feature in features)
         {
             EnsureFeatureName(feature.Name, "Configured feature entry");
@@ -227,7 +228,7 @@ internal static class ConfigurationHelper
             }
 
             AddEnabledFeature(settings, feature.Name, feature.ResetsSettings);
-            PopulateFeatureSettings([feature], settings.ConfigurationData);
+            FlattenSettings(feature.Settings, feature.Name, (key, value) => builder.Set(key, value, feature.Name));
         }
     }
 
@@ -340,50 +341,6 @@ internal static class ConfigurationHelper
         {
             throw new InvalidOperationException(
                 $"Shell '{shellName}' contains duplicate configured feature name(s): {string.Join(", ", duplicates.Select(d => $"'{d}'"))}.");
-        }
-    }
-
-    /// <summary>
-    /// Populates configuration data from feature entries.
-    /// Settings from each feature are namespaced under the feature name.
-    /// </summary>
-    public static void PopulateFeatureSettings(IEnumerable<FeatureEntry> features, IDictionary<string, object> configurationData)
-    {
-        foreach (var feature in features)
-        {
-            if (!feature.IsEnabled)
-                continue;
-
-            if (feature.Settings.Count == 0)
-                continue;
-
-            FlattenSettings(feature.Settings, feature.Name, configurationData);
-        }
-    }
-
-    /// <summary>
-    /// Populates shell configuration from a dictionary into ConfigurationData.
-    /// Complex objects are flattened using colon-separated keys for IConfiguration compatibility.
-    /// </summary>
-    public static void PopulateShellConfiguration(Dictionary<string, object?> configuration, IDictionary<string, object> configurationData)
-    {
-        foreach (var (key, value) in configuration)
-        {
-            if (value == null)
-                continue;
-
-            if (value is JsonElement jsonElement)
-            {
-                FlattenJsonElement(jsonElement, key, configurationData);
-            }
-            else if (value is Dictionary<string, object?> nested)
-            {
-                PopulateShellConfiguration(nested, configurationData);
-            }
-            else
-            {
-                configurationData[key] = value;
-            }
         }
     }
 

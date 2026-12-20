@@ -15,7 +15,8 @@ namespace CShells.AspNetCore.Routing;
 /// </summary>
 internal sealed class DefaultShellRouteIndex(
     IShellBlueprintProvider provider,
-    ILogger<DefaultShellRouteIndex>? logger = null) : IShellRouteIndex
+    ILogger<DefaultShellRouteIndex>? logger = null,
+    Func<string, IShell?>? getActive = null) : IShellRouteIndex
 {
     private readonly IShellBlueprintProvider _provider = Guard.Against.Null(provider);
     private readonly ILogger<DefaultShellRouteIndex> _logger = logger ?? NullLogger<DefaultShellRouteIndex>.Instance;
@@ -171,7 +172,7 @@ internal sealed class DefaultShellRouteIndex(
         if (provided is null)
             return null;
 
-        var entry = await ShellRouteIndexBuilder.BuildEntryAsync(provided.Blueprint, _logger, cancellationToken).ConfigureAwait(false);
+        var entry = await ShellRouteIndexBuilder.BuildEntryAsync(provided.Blueprint, _logger, cancellationToken, getActive).ConfigureAwait(false);
         if (entry is null)
             return null;
 
@@ -330,7 +331,7 @@ internal sealed class DefaultShellRouteIndex(
                 if (provided is null)
                     continue;
 
-                var entry = await ShellRouteIndexBuilder.BuildEntryAsync(provided.Blueprint, _logger, cancellationToken).ConfigureAwait(false);
+                var entry = await ShellRouteIndexBuilder.BuildEntryAsync(provided.Blueprint, _logger, cancellationToken, getActive).ConfigureAwait(false);
                 if (entry is not null)
                     entries.Add(entry);
             }

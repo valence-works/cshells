@@ -116,7 +116,8 @@ public static class ServiceCollectionExtensions
             sp.GetRequiredService<IShellFeatureFactory>(),
             sp.GetRequiredService<RuntimeFeatureCatalog>(),
             sp.GetService<ILogger<ShellProviderBuilder>>(),
-            sp.GetServices<IShellSettingsPreparer>()));
+            sp.GetServices<IShellSettingsPreparer>(),
+            sp.GetService<ShellCompositionObserver>()));
 
         // Blueprint provider: exactly one is registered. Default is the built-in in-memory
         // provider populated from AddShell(...) calls. Hosts that register an external provider

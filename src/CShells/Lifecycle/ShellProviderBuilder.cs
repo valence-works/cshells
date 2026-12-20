@@ -10,6 +10,10 @@ using Microsoft.Extensions.Logging.Abstractions;
 
 namespace CShells.Lifecycle;
 
+// A host integration can retain a projection of the original composition for this
+// generation. Host preparation may change the runtime copy before it reaches DI.
+internal delegate void ShellCompositionObserver(ShellDescriptor descriptor, ShellSettings composed);
+
 /// <summary>
 /// Builds a shell generation's <see cref="IServiceProvider"/> from its <see cref="ShellSettings"/>.
 /// </summary>
@@ -29,7 +33,8 @@ internal sealed class ShellProviderBuilder(
     IShellFeatureFactory featureFactory,
     RuntimeFeatureCatalog featureCatalog,
     ILogger<ShellProviderBuilder>? logger = null,
-    IEnumerable<IShellSettingsPreparer>? settingsPreparers = null)
+    IEnumerable<IShellSettingsPreparer>? settingsPreparers = null,
+    ShellCompositionObserver? compositionObserver = null)
 {
     private readonly IRootServiceCollectionAccessor _rootServicesAccessor = Guard.Against.Null(rootServicesAccessor);
     private readonly IServiceProvider _rootProvider = Guard.Against.Null(rootProvider);
@@ -59,7 +64,9 @@ internal sealed class ShellProviderBuilder(
         // Blueprint implementations are allowed to reuse a ShellSettings instance. Build every
         // generation from a private copy so dependency expansion and preparation cannot contaminate
         // a later activation or reload of the same blueprint.
-        settings = CloneSettings(settings);
+        var composed = settings;
+        compositionObserver?.Invoke(context.Descriptor, composed);
+        settings = ShellConfigurationGeneration.Clone(composed);
         ShellConfigurationGeneration.ThrowIfChanged(settings, "after composition and before preparation of");
 
         await _featureCatalog.EnsureInitializedAsync(cancellationToken).ConfigureAwait(false);
@@ -97,6 +104,8 @@ internal sealed class ShellProviderBuilder(
 
         cancellationToken.ThrowIfCancellationRequested();
         ShellConfigurationGeneration.ThrowIfChanged(settings, "before preparation of");
+
+        ShellValueReferences.ResolveFeatures(composed, settings);
 
         if (_settingsPreparer is not null)
         {
@@ -170,24 +179,6 @@ internal sealed class ShellProviderBuilder(
             _ => throw new InvalidOperationException(
                 $"CShells permits at most one IShellSettingsPreparer, but {preparers.Count} were registered."),
         };
-    }
-
-    private static ShellSettings CloneSettings(ShellSettings source)
-    {
-        var clone = new ShellSettings(source.Id)
-        {
-            EnabledFeatures = [..source.EnabledFeatures],
-            DisabledFeatures = [..source.DisabledFeatures],
-            FeatureSettingResets = [..source.FeatureSettingResets],
-            ConfigurationData = new Dictionary<string, object>(source.ConfigurationData, StringComparer.OrdinalIgnoreCase),
-        };
-
-        foreach (var (featureName, configurator) in source.FeatureConfigurators)
-            clone.FeatureConfigurators[featureName] = configurator;
-
-        ShellConfigurationGeneration.Copy(source, clone);
-
-        return clone;
     }
 
     private void CopyRootServices(IServiceCollection shellServices)

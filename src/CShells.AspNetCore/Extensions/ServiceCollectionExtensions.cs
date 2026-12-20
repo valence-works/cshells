@@ -45,9 +45,11 @@ public static class ServiceCollectionExtensions
         // Route index (feature 010): blueprint-aware routing without requiring shells to be
         // pre-warmed or already active. The invalidator hooks the registry's lifecycle
         // notification fan-out so the snapshot is refreshed when blueprints come and go.
+        services.TryAddSingleton<ShellCompositionObserver>(ShellRouteIndexBuilder.Capture);
         services.TryAddSingleton<IShellRouteIndex>(sp => new DefaultShellRouteIndex(
             sp.GetRequiredService<IShellBlueprintProvider>(),
-            sp.GetService<Microsoft.Extensions.Logging.ILogger<DefaultShellRouteIndex>>()));
+            sp.GetService<Microsoft.Extensions.Logging.ILogger<DefaultShellRouteIndex>>(),
+            name => sp.GetRequiredService<IShellRegistry>().GetActive(name)));
         services.AddSingleton<ShellRouteIndexInvalidator>();
         services.AddSingleton<IHostedService, ShellRouteIndexInvalidatorHostedService>();
 
