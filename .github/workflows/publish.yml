@@ -8,9 +8,15 @@ on:
     types:
       - published
   workflow_dispatch:
+    inputs:
+      nuget_retry_run_id:
+        description: "Failed release run ID for a NuGet-only retry from main. Leave blank for a preview."
+        type: string
+        required: false
 
 jobs:
   build:
+    if: github.event_name != 'workflow_dispatch' || inputs.nuget_retry_run_id == ''
     name: Build, Test & Pack
     runs-on: ubuntu-latest
     permissions:
@@ -31,6 +37,8 @@ jobs:
 
       - name: Compute package version
         id: version
+        env:
+          TAG_NAME: ${{ github.event.release.tag_name }}
         run: |
           # Read the central base version from Directory.Build.props
           if [ ! -f src/Directory.Build.props ]; then
@@ -46,7 +54,6 @@ jobs:
 
           # Determine version based on event type
           if [ "${{ github.event_name }}" = "release" ]; then
-            TAG_NAME="${{ github.event.release.tag_name }}"
             VERSION="${TAG_NAME#v}"
 
             if [ -z "$VERSION" ]; then
@@ -162,34 +169,97 @@ jobs:
               --skip-duplicate
           done
 
-  deploy-nuget:
-    name: Deploy to NuGet.org
+  validate-nuget-retry:
+    name: Verify failed release run
+    if: github.event_name == 'workflow_dispatch' && inputs.nuget_retry_run_id != ''
     runs-on: ubuntu-latest
-    needs: build
-    if: github.event_name == 'release' && github.event.action == 'published' && needs.build.result == 'success'
     permissions:
+      actions: read
       contents: read
+    outputs:
+      run-id: ${{ steps.verify.outputs.run-id }}
     steps:
-      - name: Download packages
-        uses: actions/download-artifact@v4
-        with:
-          name: nuget-packages
-          path: ./artifacts
-
-      - name: Setup .NET
-        uses: actions/setup-dotnet@v4
-        with:
-          dotnet-version: "10.0.x"
-
-      - name: Push packages to NuGet.org
+      - name: Confirm the source workflow, failed deployment and published tag
+        id: verify
         env:
-          NUGET_API_KEY: ${{ secrets.NUGET_API_KEY }}
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ inputs.nuget_retry_run_id }}
         run: |
-          if [ -z "$NUGET_API_KEY" ]; then
-            echo "NUGET_API_KEY secret is not set."
+          set -euo pipefail
+          if [[ "$GITHUB_REF" != refs/heads/main || ! "$RUN_ID" =~ ^[1-9][0-9]*$ ]]; then
+            echo "::error::Select main and supply the numeric run ID of a failed release."
             exit 1
           fi
 
+          repo="repos/$GITHUB_REPOSITORY"
+          run=$(gh api "$repo/actions/runs/$RUN_ID")
+          if ! jq -e --arg repo "$GITHUB_REPOSITORY" '
+            .head_repository.full_name == $repo and .path == ".github/workflows/publish.yml" and
+            .event == "release" and .status == "completed" and .conclusion == "failure"
+          ' <<< "$run" > /dev/null; then
+            echo "::error::Only failed release runs of this repository’s Packages workflow can be retried."
+            exit 1
+          fi
+
+          if ! gh api "$repo/actions/runs/$RUN_ID/jobs" | jq -e '
+            any(.jobs[]; .name == "Deploy to NuGet.org" and .conclusion == "failure")
+          ' > /dev/null; then
+            echo "::error::The original NuGet deployment did not fail."
+            exit 1
+          fi
+
+          tag=$(jq -er .head_branch <<< "$run")
+          sha=$(jq -er .head_sha <<< "$run")
+          if [[ ! "$tag" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]] ||
+             [[ "$(gh api "$repo/releases/tags/$tag" --jq .draft)" != false ]] ||
+             [[ "$(gh api "$repo/commits/refs%2Ftags%2F$tag" --jq .sha)" != "$sha" ]]; then
+            echo "::error::The original published version tag must still point to the release commit."
+            exit 1
+          fi
+
+          echo "Retrying NuGet deployment for $tag from $sha (run $RUN_ID)."
+          echo "run-id=$RUN_ID" >> "$GITHUB_OUTPUT"
+
+  deploy-nuget:
+    name: Deploy to NuGet.org
+    runs-on: ubuntu-latest
+    needs: [build, validate-nuget-retry]
+    if: >-
+      !cancelled() && (
+        (github.event_name == 'release' && github.event.action == 'published' && needs.build.result == 'success') ||
+        needs.validate-nuget-retry.result == 'success'
+      )
+    environment: nuget
+    permissions:
+      actions: read
+      contents: read
+      id-token: write
+    steps:
+      - name: Download packages
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: nuget-packages
+          path: ./artifacts
+          github-token: ${{ github.token }}
+          run-id: ${{ needs.validate-nuget-retry.outputs.run-id || github.run_id }}
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: "10.0.x"
+
+      - name: Sign in to NuGet.org with GitHub OIDC
+        id: login
+        uses: NuGet/login@8d196754b4036150537f80ac539e15c2f1028841 # v1.2.0
+        with:
+          user: ${{ vars.NUGET_USER }}
+
+      - name: Push packages to NuGet.org
+        env:
+          NUGET_API_KEY: ${{ steps.login.outputs.NUGET_API_KEY }}
+        run: |
+          set -euo pipefail
+          : "${NUGET_API_KEY:?NuGet login did not return a temporary key}"
           NUGET_SOURCE="https://api.nuget.org/v3/index.json"
 
           shopt -s nullglob
