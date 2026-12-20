@@ -210,7 +210,7 @@ jobs:
 
           tag=$(jq -er .head_branch <<< "$run")
           sha=$(jq -er .head_sha <<< "$run")
-          if [[ ! "$tag" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]] ||
+          if [[ ! "$tag" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?([+][0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$ ]] ||
              [[ "$(gh api "$repo/releases/tags/$tag" --jq .draft)" != false ]] ||
              [[ "$(gh api "$repo/commits/refs%2Ftags%2F$tag" --jq .sha)" != "$sha" ]]; then
             echo "::error::The original published version tag must still point to the release commit."
