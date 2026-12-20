@@ -1,5 +1,7 @@
+using System.Globalization;
 using System.Text;
 using System.Text.Json;
+using CShells.AspNetCore.Extensions;
 using CShells.AspNetCore.Routing;
 using CShells.Configuration;
 using CShells.DependencyInjection;
@@ -112,6 +114,47 @@ public class NamedValueTests
     }
 
     [Fact]
+    public async Task ExplicitLeaves_KeepTheirValueAndResolutionStageWithinTheSameLayer()
+    {
+        await using var host = Build(b => b.AddShell("shop", shell => shell
+            .WithValue("Region", "north")
+            .WithConfiguration("Locations", new[] { "$value:Missing" })
+            .WithConfiguration("locations:0", "east")
+            .WithConfiguration("Uninstalled:Names", new[] { "$value:Missing" })
+            .WithFeature("Uninstalled", f => f.WithSetting("Names:0", "$value:Deferred"))
+            .WithFeature("ValueConsumer", f => f.WithSetting("Regions", new[] { "$value:Missing", "$value:Region" })
+                .WithSetting("Regions:0", "west"))));
+        var active = await host.GetRequiredService<IShellRegistry>().ActivateAsync("shop");
+        var settings = active.ServiceProvider.GetRequiredService<ShellSettings>();
+        Assert.Equal("east", settings.GetConfiguration("Locations:0"));
+        Assert.Equal("$value:Deferred", settings.GetConfiguration("Uninstalled:Names:0"));
+        Assert.Equal(["west", "north"], active.ServiceProvider.GetRequiredService<Observed>().Options.Regions);
+    }
+
+    [Fact]
+    public async Task FractionalValues_UseInvariantTextForPreparationAndBinding()
+    {
+        var original = CultureInfo.CurrentCulture;
+        try
+        {
+            CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("fr-FR");
+            var probe = new Probe();
+            await using var host = Build(b => b.AddShell("shop", shell => shell
+                .WithValue("Fraction", 1.5m)
+                .WithConfiguration("Rate", "$value:Fraction")
+                .WithFeature("ValueConsumer", f => f.WithSetting("Rate", "$value:Fraction"))), probe);
+            var active = await host.GetRequiredService<IShellRegistry>().ActivateAsync("shop");
+            Assert.Equal("1.5", Assert.Single(probe.Calls).ConfigurationData["ValueConsumer:Rate"]);
+            Assert.Equal(1.5m, active.ServiceProvider.GetRequiredService<Observed>().Options.Rate);
+            Assert.Equal(1.5m, active.ServiceProvider.GetRequiredService<ShellSettings>().GetConfigurationRoot().GetValue<decimal>("Rate"));
+        }
+        finally
+        {
+            CultureInfo.CurrentCulture = original;
+        }
+    }
+
+    [Fact]
     public async Task CustomBlueprint_CanReuseAComposedSnapshot_WithoutExpandingLiteralsTwice()
     {
         var settings = new ShellBuilder("shop").WithValue("Limit", 4)
@@ -166,6 +209,113 @@ public class NamedValueTests
         Assert.Null(reloaded.Error);
         Assert.Equal("12", preparer.Calls.Last().ConfigurationData["ValueConsumer:Count"]);
         Assert.Equal("updated", reloaded.NewShell!.ServiceProvider.GetRequiredService<Observed>().Options.Text);
+    }
+
+    [Fact]
+    public async Task FluentStorage_FailedCompositionKeepsOnlyTheActiveGenerationsRoutes()
+    {
+        using var storage = StorageFactory.Blobs.InMemory();
+        var services = new ServiceCollection();
+        services.AddSingleton<IConfiguration>(new ConfigurationBuilder().Build());
+        services.AddSingleton<IShellSettingsPreparer>(new RoutePatch());
+        services.AddCShellsAspNetCore(b => b.WithFluentStorageBlueprints(storage));
+        await using var host = services.BuildServiceProvider();
+        var registry = host.GetRequiredService<IShellRegistry>();
+        var store = host.GetRequiredService<IShellConfigStore>();
+        var routes = host.GetRequiredService<IShellRouteIndex>();
+        var path = new ShellRouteCriteria("shop", false, null, null, null, null, null);
+        var byHost = path with { PathFirstSegment = null, Host = "shop.example.org" };
+        var definition = JsonSerializer.Deserialize<ShellConfig>("""
+            { "Name":"shop", "Values":{"Path":"shop"},
+              "Configuration":{"WebRouting":{"Path":"$value:Path","Host":"shop.example.org"}} }
+            """)!;
+        await store.CreateConfigAsync(definition);
+        var active = await registry.ActivateAsync("shop");
+        definition.Configuration["Unrelated"] = "$value:Missing";
+        await store.UpdateConfigAsync(definition);
+        Assert.NotNull((await registry.ReloadAsync("shop")).Error);
+        Assert.Same(active, registry.GetActive("shop"));
+        // Even a cold index must see the original composed route, before host preparation.
+        Assert.Equal("shop", (await routes.TryMatchAsync(path))?.ShellId.Name);
+        Assert.Equal("shop", (await routes.TryMatchAsync(byHost))?.ShellId.Name);
+
+        await (await registry.DrainAsync(active)).WaitAsync();
+        Assert.Null(registry.GetActive("shop"));
+        Assert.Null(await routes.TryMatchAsync(path));
+    }
+
+    private sealed class RoutePatch : IShellSettingsPreparer
+    {
+        public Task<ShellSettingsPreparationResult> PrepareAsync(ShellSettingsPreparationContext context,
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult(new ShellSettingsPreparationResult(new Dictionary<string, string?> { ["WebRouting:Path"] = "patched" }));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task FluentStorage_DisablesAndResetsFeaturesWithOrWithoutValues(bool declare)
+    {
+        using var storage = StorageFactory.Blobs.InMemory();
+        var store = new FluentStorageShellBlueprintProvider(storage);
+        var definition = JsonSerializer.Deserialize<ShellConfig>("""
+            { "Name":"shop", "Features":{"Optional":false,"CommonFeature":true},
+              "Configuration":{"Text":"$value:Region"} }
+            """)!;
+        if (declare)
+            definition.Values = new() { ["Region"] = "north" };
+        await store.CreateConfigAsync(definition);
+        var settings = await (await store.GetAsync("shop"))!.Blueprint.ComposeAsync();
+        Assert.Contains("Optional", settings.DisabledFeatures);
+        Assert.DoesNotContain("Optional", settings.EnabledFeatures);
+        Assert.Contains("CommonFeature", settings.FeatureSettingResets);
+        Assert.Equal(declare ? "north" : "$value:Region", settings.GetConfiguration("Text"));
+    }
+
+    [Theory]
+    [InlineData("""{"F":{"Big":18446744073709551615,"Fraction":0.1234567890123456789012345678}}""")]
+    [InlineData("""[{"Name":"F","Big":18446744073709551615,"Fraction":0.1234567890123456789012345678}]""")]
+    public async Task FluentStorage_UnrelatedEditsPreserveAuthoredNumbers(string features)
+    {
+        using var storage = StorageFactory.Blobs.InMemory();
+        var store = new FluentStorageShellBlueprintProvider(storage);
+        var definition = JsonSerializer.Deserialize<ShellConfig>($$"""
+            { "Name":"shop", "Values":{"Amount":0.1234567890123456789012345678},
+              "Configuration":{"Copy":"$value:Amount","Inline":0.1234567890123456789012345678},
+              "Features":{{features}} }
+            """)!;
+        await store.CreateConfigAsync(definition);
+        var edited = (await store.ReadConfigAsync("shop"))!;
+        edited.Configuration["Other"] = "changed";
+        await store.UpdateConfigAsync(edited);
+        var saved = (await store.ReadConfigAsync("shop"))!;
+        var feature = Assert.Single(saved.Features);
+        Assert.Equal("18446744073709551615", JsonSerializer.Serialize(feature.Settings["Big"]));
+        Assert.Equal("0.1234567890123456789012345678", JsonSerializer.Serialize(feature.Settings["Fraction"]));
+        var settings = await (await store.GetAsync("shop"))!.Blueprint.ComposeAsync();
+        Assert.Equal("0.1234567890123456789012345678", settings.GetConfiguration("Inline"));
+        Assert.Equal(settings.GetConfiguration("Inline"), settings.GetConfiguration("Copy"));
+    }
+
+    [Fact]
+    public async Task FluentStorage_RejectsStaleLegacyWritesAndNormalizedDuplicatesWithoutReplacingDefinition()
+    {
+        using var storage = StorageFactory.Blobs.InMemory();
+        var manager = new FluentStorageShellBlueprintProvider(storage);
+        var store = new FluentStorageShellBlueprintProvider(storage);
+        var legacy = new ShellBuilder("shop").WithConfiguration("Count", 1).Build();
+        await manager.CreateAsync(legacy);
+        var named = JsonSerializer.Deserialize<ShellConfig>("""
+            { "Name":"shop", "Values":{"Limit":3}, "Features":{"Orders":{"Count":"$value:Limit"}} }
+            """)!;
+        await store.UpdateConfigAsync(named);
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => manager.UpdateAsync(legacy));
+        Assert.Contains(nameof(IShellConfigStore), error.Message);
+        named.Features.Add(FeatureEntry.FromName(" orders "));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => store.UpdateConfigAsync(named));
+        var saved = (await store.ReadConfigAsync("shop"))!;
+        Assert.Equal("3", saved.Values!["Limit"]?.ToString());
+        Assert.Equal("$value:Limit", Assert.Single(saved.Features).Settings["Count"]);
     }
 
     [Fact]
@@ -311,6 +461,7 @@ public class NamedValueTests
     {
         public int Count { get; set; } = 1;
         public bool Enabled { get; set; }
+        public decimal Rate { get; set; }
         public string? Text { get; set; }
         public string[] Regions { get; set; } = [];
         public RetryPolicy Policy { get; set; } = new();

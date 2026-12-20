@@ -1,10 +1,10 @@
 using System.Collections.Immutable;
+using System.Runtime.CompilerServices;
 using System.Text.Json;
 using CShells.Configuration;
 using CShells.Lifecycle;
 using CShells.Lifecycle.Blueprints;
 using FluentStorage.Blobs;
-using Microsoft.Extensions.Configuration;
 
 namespace CShells.Providers.FluentStorage;
 
@@ -58,7 +58,13 @@ public sealed class FluentStorageShellBlueprint : IShellBlueprint, IShellBuilder
         // Existing blobs expose stringified settings. Preserve that contract unless the shell
         // opts into named values, which require the original nested feature and array leaves.
         if (config.Values is null && !hasDefaultValues)
-            return builder.Load(BuildLegacyConfiguration(config));
+        {
+            // The read is detached. Convert only settings so false/true declarations
+            // survive exactly as they do on the named-value path.
+            Stringify(config.Configuration);
+            foreach (var feature in config.Features)
+                Stringify(feature.Settings);
+        }
 
         ConfigurationHelper.ValidateNoDuplicateFeatures(config.Features, Name);
         return builder.FromConfiguration(config);
@@ -79,20 +85,10 @@ public sealed class FluentStorageShellBlueprint : IShellBlueprint, IShellBuilder
         return shellConfig;
     }
 
-    private static IConfiguration BuildLegacyConfiguration(ShellConfig config)
+    private static void Stringify(Dictionary<string, object?> settings)
     {
-        var pairs = new Dictionary<string, string?>();
-        for (var i = 0; i < config.Features.Count; i++)
-        {
-            var entry = config.Features[i];
-            pairs[$"Features:{i}:Name"] = entry.Name;
-            foreach (var kv in entry.Settings)
-                pairs[$"Features:{i}:Settings:{kv.Key}"] = kv.Value?.ToString();
-        }
-        foreach (var kv in config.Configuration)
-            pairs[$"Configuration:{kv.Key}"] = kv.Value?.ToString();
-
-        return new ConfigurationBuilder().AddInMemoryCollection(pairs).Build();
+        foreach (var (key, value) in settings)
+            settings[key] = value?.ToString();
     }
 }
 
@@ -115,6 +111,10 @@ public sealed class FluentStorageShellBlueprint : IShellBlueprint, IShellBuilder
 public sealed class FluentStorageShellBlueprintProvider : IShellBlueprintProvider, IShellBlueprintManager, IShellConfigStore
 {
     private readonly IBlobStorage _blobStorage;
+    // IBlobStorage has no portable compare-and-swap. Coordinate check and write
+    // across managers sharing the same storage instance, including legacy callers.
+    private static readonly ConditionalWeakTable<IBlobStorage, SemaphoreSlim> MutationGates = new();
+    private readonly SemaphoreSlim mutationGate;
     private readonly string _path;
     private readonly JsonSerializerOptions _jsonOptions;
 
@@ -127,6 +127,7 @@ public sealed class FluentStorageShellBlueprintProvider : IShellBlueprintProvide
         JsonSerializerOptions? jsonOptions = null)
     {
         _blobStorage = Guard.Against.Null(blobStorage);
+        mutationGate = MutationGates.GetValue(_blobStorage, static _ => new SemaphoreSlim(1, 1));
         _path = path ?? string.Empty;
         _jsonOptions = jsonOptions ?? new JsonSerializerOptions
         {
@@ -231,7 +232,7 @@ public sealed class FluentStorageShellBlueprintProvider : IShellBlueprintProvide
 
     /// <inheritdoc />
     public Task UpdateAsync(ShellSettings settings, CancellationToken cancellationToken = default)
-        => UpdateConfigAsync(ToShellConfig(Guard.Against.Null(settings)), cancellationToken);
+        => WriteConfigAsync(ToShellConfig(Guard.Against.Null(settings)), true, cancellationToken, legacyUpdate: true);
 
     /// <inheritdoc />
     public async Task<ShellConfig?> ReadConfigAsync(string name, CancellationToken cancellationToken = default)
@@ -257,13 +258,18 @@ public sealed class FluentStorageShellBlueprintProvider : IShellBlueprintProvide
         Guard.Against.NullOrWhiteSpace(name);
 
         var fullPath = ResolveBlobPath(name);
-        if (!await _blobStorage.ExistsAsync(fullPath, cancellationToken).ConfigureAwait(false))
+        await mutationGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
         {
-            throw new InvalidOperationException(
-                $"No blueprint exists for '{name}' at '{fullPath}'.");
-        }
+            if (!await _blobStorage.ExistsAsync(fullPath, cancellationToken).ConfigureAwait(false))
+                throw new InvalidOperationException($"No blueprint exists for '{name}' at '{fullPath}'.");
 
-        await _blobStorage.DeleteAsync(fullPath, cancellationToken).ConfigureAwait(false);
+            await _blobStorage.DeleteAsync(fullPath, cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            mutationGate.Release();
+        }
     }
 
     private string ResolveBlobPath(string name) =>
@@ -274,29 +280,50 @@ public sealed class FluentStorageShellBlueprintProvider : IShellBlueprintProvide
             ? blobName[..^".json".Length]
             : blobName;
 
-    private async Task WriteConfigAsync(ShellConfig config, bool replace, CancellationToken cancellationToken)
+    private async Task WriteConfigAsync(ShellConfig config, bool replace, CancellationToken cancellationToken,
+        bool legacyUpdate = false)
     {
         Guard.Against.Null(config);
         var name = Guard.Against.NullOrWhiteSpace(config.Name);
         var fullPath = ResolveBlobPath(name);
-        var exists = await _blobStorage.ExistsAsync(fullPath, cancellationToken).ConfigureAwait(false);
-        if (exists != replace)
-            throw new InvalidOperationException(exists
-                ? $"A blueprint for '{name}' already exists at '{fullPath}'. Use update to replace it."
-                : $"No blueprint exists for '{name}' at '{fullPath}'. Use create to add one.");
-
         // Check local declarations without resolving references that may require host defaults.
+        ConfigurationHelper.ValidateNoDuplicateFeatures(config.Features, name);
         _ = new ShellBuilder(name).FromConfiguration(config);
         var payload = JsonSerializer.SerializeToUtf8Bytes(config, _jsonOptions);
-        using var stream = new MemoryStream(payload);
-        await _blobStorage.WriteAsync(fullPath, stream, append: false, cancellationToken).ConfigureAwait(false);
+
+        await mutationGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            var exists = await _blobStorage.ExistsAsync(fullPath, cancellationToken).ConfigureAwait(false);
+            if (exists != replace)
+                throw new InvalidOperationException(exists
+                    ? $"A blueprint for '{name}' already exists at '{fullPath}'. Use update to replace it."
+                    : $"No blueprint exists for '{name}' at '{fullPath}'. Use create to add one.");
+
+            if (legacyUpdate)
+            {
+                var blueprint = new FluentStorageShellBlueprint(name, _blobStorage, fullPath, _jsonOptions);
+                var stored = await blueprint.ReadConfigAsync(cancellationToken).ConfigureAwait(false);
+                if (stored.Values is not null)
+                    throw NamedValueWriteError();
+            }
+
+            using var stream = new MemoryStream(payload);
+            await _blobStorage.WriteAsync(fullPath, stream, append: false, cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            mutationGate.Release();
+        }
     }
+
+    private static InvalidOperationException NamedValueWriteError() =>
+        new("Use IShellConfigStore to edit the authored definition of a shell with named values.");
 
     private static ShellConfig ToShellConfig(ShellSettings settings)
     {
         if (ShellValueReferences.IsMaterialized(settings))
-            throw new InvalidOperationException(
-                "Use IShellConfigStore to edit the authored definition of a shell with named values.");
+            throw NamedValueWriteError();
 
         var features = settings.EnabledFeatures
             .Select(name => new FeatureEntry { Name = name })

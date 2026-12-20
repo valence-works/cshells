@@ -1,4 +1,5 @@
 using System.Collections;
+using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
 
@@ -27,21 +28,23 @@ internal sealed class ShellValueReferences
     {
         if (string.IsNullOrWhiteSpace(alias) || alias.Contains(':'))
             throw new InvalidOperationException($"Shell '{shell}' requires non-empty value names without ':'.");
-        if (value is JsonElement element)
-            value = FeatureEntryListJsonConverter.CloneJsonElement(element);
-        if (!IsScalar(value))
-            throw new InvalidOperationException($"Shell '{shell}' requires a string, number or boolean for named value '{alias}'.");
 
-        (values ??= new(Comparer))[alias] = value!;
+        // Preserve the exact token supplied by JSON. Both configuration projections
+        // ultimately use strings, so fractional CLR values also need invariant text.
+        var scalar = value switch
+        {
+            JsonElement { ValueKind: JsonValueKind.Number } number => number.GetRawText(),
+            JsonElement { ValueKind: JsonValueKind.String } text => text.GetString()!,
+            JsonElement { ValueKind: JsonValueKind.True or JsonValueKind.False } flag => flag.GetBoolean(),
+            decimal amount => amount.ToString(CultureInfo.InvariantCulture),
+            double number when double.IsFinite(number) => number.ToString(CultureInfo.InvariantCulture),
+            float number when float.IsFinite(number) => number.ToString(CultureInfo.InvariantCulture),
+            string or bool or byte or sbyte or short or ushort or int or uint or long or ulong => value,
+            _ => throw new InvalidOperationException($"Shell '{shell}' requires a string, number or boolean for named value '{alias}'.")
+        };
+
+        (values ??= new(Comparer))[alias] = scalar;
     }
-
-    private static bool IsScalar(object? value) => value switch
-    {
-        string or bool or byte or sbyte or short or ushort or int or uint or long or ulong or decimal => true,
-        float number => float.IsFinite(number),
-        double number => double.IsFinite(number),
-        _ => false
-    };
 
     internal void Track(string key, string? feature)
     {
@@ -78,7 +81,12 @@ internal sealed class ShellValueReferences
             var owner = featureOwners?.GetValueOrDefault(key);
             var element = value is JsonElement json ? json : JsonSerializer.SerializeToElement(value);
             builder.Settings.ConfigurationData.Remove(key);
-            ConfigurationHelper.FlattenJsonElement(element, key, (path, leaf) => builder.Set(path, leaf, owner));
+            ConfigurationHelper.FlattenJsonElement(element, key, (path, leaf) =>
+            {
+                // A separately authored leaf already carries its own winning owner.
+                if (!source.ConfigurationData.ContainsKey(path) || Comparer.Equals(path, key))
+                    builder.Set(path, leaf, owner);
+            });
         }
         return builder;
     }

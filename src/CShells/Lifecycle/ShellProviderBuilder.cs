@@ -10,6 +10,10 @@ using Microsoft.Extensions.Logging.Abstractions;
 
 namespace CShells.Lifecycle;
 
+// A host integration can retain a projection of the original composition for this
+// generation. Host preparation may change the runtime copy before it reaches DI.
+internal delegate void ShellCompositionObserver(ShellDescriptor descriptor, ShellSettings composed);
+
 /// <summary>
 /// Builds a shell generation's <see cref="IServiceProvider"/> from its <see cref="ShellSettings"/>.
 /// </summary>
@@ -29,7 +33,8 @@ internal sealed class ShellProviderBuilder(
     IShellFeatureFactory featureFactory,
     RuntimeFeatureCatalog featureCatalog,
     ILogger<ShellProviderBuilder>? logger = null,
-    IEnumerable<IShellSettingsPreparer>? settingsPreparers = null)
+    IEnumerable<IShellSettingsPreparer>? settingsPreparers = null,
+    ShellCompositionObserver? compositionObserver = null)
 {
     private readonly IRootServiceCollectionAccessor _rootServicesAccessor = Guard.Against.Null(rootServicesAccessor);
     private readonly IServiceProvider _rootProvider = Guard.Against.Null(rootProvider);
@@ -60,6 +65,7 @@ internal sealed class ShellProviderBuilder(
         // generation from a private copy so dependency expansion and preparation cannot contaminate
         // a later activation or reload of the same blueprint.
         var composed = settings;
+        compositionObserver?.Invoke(context.Descriptor, composed);
         settings = ShellConfigurationGeneration.Clone(composed);
         ShellConfigurationGeneration.ThrowIfChanged(settings, "after composition and before preparation of");
 

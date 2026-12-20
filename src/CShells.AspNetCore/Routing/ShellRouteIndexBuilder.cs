@@ -1,4 +1,4 @@
-using CShells.AspNetCore.Routing;
+using System.Runtime.CompilerServices;
 using CShells.Lifecycle;
 using Microsoft.Extensions.Logging;
 
@@ -22,6 +22,16 @@ internal static class ShellRouteIndexBuilder
     public const string WebRoutingHeaderNameKey = "WebRouting:HeaderName";
     public const string WebRoutingClaimKeyKey = "WebRouting:ClaimKey";
 
+    // Keep only the four pre-preparation routing fields, tied to the exact generation.
+    // Failed candidates cannot replace an active generation's fallback.
+    private static readonly ConditionalWeakTable<ShellDescriptor, ShellRouteEntry> Routes = new();
+
+    internal static void Capture(ShellDescriptor descriptor, ShellSettings composed)
+    {
+        if (BuildEntry(descriptor.Name, composed, null) is { } entry)
+            Routes.Add(descriptor, entry);
+    }
+
     /// <summary>
     /// Builds an entry for the supplied blueprint, or returns <c>null</c> when the blueprint
     /// declares no routing configuration or the configuration is invalid.
@@ -29,7 +39,8 @@ internal static class ShellRouteIndexBuilder
     public static async Task<ShellRouteEntry?> BuildEntryAsync(
         IShellBlueprint blueprint,
         ILogger logger,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        Func<string, IShell?>? getActive = null)
     {
         Guard.Against.Null(blueprint);
         Guard.Against.Null(logger);
@@ -41,12 +52,25 @@ internal static class ShellRouteIndexBuilder
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
+            if (getActive?.Invoke(blueprint.Name) is { } active && Routes.TryGetValue(active.Descriptor, out var route))
+            {
+                logger.LogWarning(ex,
+                    "Composing settings for blueprint '{Name}' failed. Keeping routing for active generation {Generation}.",
+                    blueprint.Name, active.Descriptor.Generation);
+                return route;
+            }
+
             logger.LogWarning(ex,
                 "Composing settings for blueprint '{Name}' failed; excluding from route index.",
                 blueprint.Name);
             return null;
         }
 
+        return BuildEntry(blueprint.Name, settings, logger);
+    }
+
+    private static ShellRouteEntry? BuildEntry(string name, ShellSettings settings, ILogger? logger)
+    {
         var path = settings.GetConfiguration(WebRoutingPathKey);
         var host = settings.GetConfiguration(WebRoutingHostKey);
         var headerName = settings.GetConfiguration(WebRoutingHeaderNameKey);
@@ -56,9 +80,9 @@ internal static class ShellRouteIndexBuilder
         // request hot path. The previous resolver threw InvalidOperationException mid-request.
         if (path is { Length: > 0 } && path[0] == '/')
         {
-            logger.LogWarning(
+            logger?.LogWarning(
                 "Blueprint '{Name}' declares WebRouting:Path '{Path}' which starts with '/' — excluding from path routing. Strip the leading slash to make this blueprint path-routable.",
-                blueprint.Name, path);
+                name, path);
             path = null;
         }
 
@@ -67,13 +91,13 @@ internal static class ShellRouteIndexBuilder
         // to equal the blueprint's short name (case-insensitively). A non-matching value
         // is silently inert for path routing on the request hot path; warn here so the
         // misconfiguration is discoverable at startup rather than via mysterious 404s.
-        if (path is { Length: > 0 } && !string.Equals(path, blueprint.Name, StringComparison.OrdinalIgnoreCase))
+        if (path is { Length: > 0 } && !string.Equals(path, name, StringComparison.OrdinalIgnoreCase))
         {
-            logger.LogWarning(
+            logger?.LogWarning(
                 "Blueprint '{Name}' declares WebRouting:Path '{Path}' which differs from the blueprint name. Path-mode routing requires WebRouting:Path to equal the blueprint name (the request's first path segment is looked up directly via IShellBlueprintProvider.GetAsync); this blueprint will not be reachable via path routing. Use the blueprint name as the path, or route via Host / HeaderName / ClaimKey instead.",
-                blueprint.Name, path);
+                name, path);
         }
 
-        return ShellRouteEntry.TryCreate(blueprint.Name, path, host, headerName, claimKey);
+        return ShellRouteEntry.TryCreate(name, path, host, headerName, claimKey);
     }
 }

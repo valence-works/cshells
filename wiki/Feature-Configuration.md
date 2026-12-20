@@ -86,7 +86,7 @@ Declare `Values` alongside `Configuration` and `Features` to reuse a scalar with
 
 Changing `RetryLimit` updates Orders, Inventory and Email on the next activation or reload. Customers keeps its explicit limit of 5. A higher-priority provider can change just Orders by setting `CShells__Shells__Default__Features__Orders__MaxRetries` to a literal.
 
-- Use a nonblank, flat name without `:`. Lookup uses `OrdinalIgnoreCase`. Values may be strings, numbers or booleans. CShells checks unused declarations too.
+- Use a nonblank, flat name without `:`. Lookup uses `OrdinalIgnoreCase`. Values may be strings, numbers or booleans. CShells checks unused declarations too. Empty strings are valid. A JSON null is invalid, but older configuration providers such as `Microsoft.Extensions.Configuration.Json` 9.0.11 expose it through `IConfiguration` as an empty string. Use `ShellConfig` or FluentStorage when you need to distinguish these inputs.
 - Write `$value:Name` as the entire setting, including inside arrays and nested objects. Keys and feature switches are never substituted. Embedded text such as `prefix $value:Name` stays literal.
 - Write `$$value:Name` for the literal `$value:Name`. Named strings themselves are literal. A lookup never triggers another lookup.
 - An empty `Values` object enables references. Without a declaration or inherited named values, both prefixes retain their original meaning.
@@ -119,7 +119,7 @@ CShells applies overrides, disablement and resets first. When both sections cont
 1. Shell configuration resolves during composition, so routing can use the host name before activation.
 2. Feature configuration resolves for available features after dependency expansion and before the host's optional `IShellSettingsPreparer`. Settings for unavailable features keep their original tokens. The existing preparer can still set or remove values before binding, and typed configurators run after binding.
 
-Each stage reports missing aliases together with the shell name and setting paths. The error omits configured values. A failed reload keeps the previous active generation. Conversion and validation follow the same rules as inline settings. The map of named values is absent from the shell's effective configuration.
+Each stage reports missing aliases together with the shell name and setting paths. The error omits configured values. A failed reload keeps the previous active generation. If the stored definition fails to compose, the ASP.NET Core route index can still use that generation’s original routing settings until it drains. Conversion and validation follow the same rules as inline settings. The map of named values is absent from the shell's effective configuration.
 
 ### Editing a stored definition
 
@@ -142,7 +142,7 @@ static async Task ChangeLimitsAsync(IShellConfigStore store, IShellRegistry regi
 }
 ```
 
-A save replaces the stored definition. Reload is a separate operation. Runtime patches and inherited defaults stay out of the authored file. The legacy manager accepts plain settings and refuses a materialized named-value snapshot to avoid losing references.
+A save replaces the stored definition. Reload is a separate operation. Runtime patches and inherited defaults stay out of the authored file. The legacy manager accepts plain settings. It rejects materialized named-value snapshots and refuses to replace a stored definition that declares `Values`, even if the caller supplies fresh settings. Providers sharing an `IBlobStorage` instance coordinate these writes. Separate storage clients or processes need their own coordination because the storage abstraction has no conditional write operation.
 
 ---
 

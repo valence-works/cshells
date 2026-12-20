@@ -146,12 +146,17 @@ public class FeatureEntryListJsonConverter : JsonConverter<List<FeatureEntry>>
         element.ValueKind switch
         {
             JsonValueKind.String => element.GetString(),
+            JsonValueKind.Number when element.GetRawText() == "-0" => element.Clone(),
             JsonValueKind.Number when element.TryGetInt32(out var intValue) => intValue,
             JsonValueKind.Number when element.TryGetInt64(out var longValue) => longValue,
-            JsonValueKind.Number => element.GetDouble(),
+            // Preserve the existing CLR representation only when writing it back
+            // reproduces the authored number. This also handles exponents outside Double.
+            JsonValueKind.Number when element.TryGetDouble(out var number) && double.IsFinite(number)
+                && JsonSerializer.Serialize(number) == element.GetRawText() => number,
+            JsonValueKind.Number => element.Clone(),
             JsonValueKind.True => true,
             JsonValueKind.False => false,
             JsonValueKind.Null => null,
-            _ => JsonSerializer.Deserialize<JsonElement>(element.GetRawText())
+            _ => element.Clone()
         };
 }

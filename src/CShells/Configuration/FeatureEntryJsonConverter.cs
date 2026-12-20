@@ -114,32 +114,15 @@ public class FeatureEntryJsonConverter : JsonConverter<FeatureEntry>
                     $"Feature '{entry.Name}' mixes the 'Settings' wrapper with direct settings. Use one feature settings style.");
 
             foreach (var property in settingsWrapper.Value.EnumerateObject())
-                entry.Settings[property.Name] = CloneJsonElement(property.Value);
+                entry.Settings[property.Name] = FeatureEntryListJsonConverter.CloneJsonElement(property.Value);
 
             return entry;
         }
 
         // All other properties are settings
         foreach (var property in directSettings)
-            entry.Settings[property.Name] = CloneJsonElement(property.Value);
+            entry.Settings[property.Name] = FeatureEntryListJsonConverter.CloneJsonElement(property.Value);
 
         return entry;
-    }
-
-    private static object? CloneJsonElement(JsonElement element)
-    {
-        // Convert JsonElement to a native type for easier handling
-        return element.ValueKind switch
-        {
-            JsonValueKind.String => element.GetString(),
-            JsonValueKind.Number when element.TryGetInt32(out var intValue) => intValue,
-            JsonValueKind.Number when element.TryGetInt64(out var longValue) => longValue,
-            JsonValueKind.Number => element.GetDouble(),
-            JsonValueKind.True => true,
-            JsonValueKind.False => false,
-            JsonValueKind.Null => null,
-            // For complex types (arrays, objects), keep as JsonElement by re-parsing
-            _ => JsonSerializer.Deserialize<JsonElement>(element.GetRawText())
-        };
     }
 }
