@@ -13,7 +13,7 @@ namespace CShells.Lifecycle.Blueprints;
 /// <see cref="ComposeAsync"/> call, so any delegate-captured mutable state is re-read at reload
 /// time. Metadata is snapshot-copied onto the descriptor at generation time.
 /// </remarks>
-public sealed class DelegateShellBlueprint : IShellBlueprint
+public sealed class DelegateShellBlueprint : IShellBlueprint, IShellBuilderSource
 {
     private readonly Action<ShellBuilder> _configure;
 
@@ -34,9 +34,15 @@ public sealed class DelegateShellBlueprint : IShellBlueprint
 
     /// <inheritdoc />
     public Task<ShellSettings> ComposeAsync(CancellationToken cancellationToken = default)
+        => Task.FromResult(CreateBuilder().Build());
+
+    Task<ShellBuilder> IShellBuilderSource.CreateBuilderAsync(bool hasDefaultValues, CancellationToken cancellationToken)
+        => Task.FromResult(CreateBuilder());
+
+    private ShellBuilder CreateBuilder()
     {
-        var builder = new ShellBuilder(new ShellId(Name));
+        var builder = new ShellBuilder(Name);
         _configure(builder);
-        return Task.FromResult(builder.Build());
+        return builder;
     }
 }

@@ -11,6 +11,24 @@ internal static class ShellConfigurationGeneration
 {
     private static readonly ConditionalWeakTable<ShellSettings, IChangeToken> SourceTokens = new();
 
+    internal static ShellSettings Clone(ShellSettings source)
+    {
+        var clone = new ShellSettings(source.Id)
+        {
+            EnabledFeatures = [..source.EnabledFeatures],
+            DisabledFeatures = [..source.DisabledFeatures],
+            FeatureSettingResets = [..source.FeatureSettingResets],
+            ConfigurationData = new Dictionary<string, object>(source.ConfigurationData, StringComparer.OrdinalIgnoreCase),
+        };
+
+        foreach (var (featureName, configurator) in source.FeatureConfigurators)
+            clone.FeatureConfigurators[featureName] = configurator;
+
+        Copy(source, clone);
+
+        return clone;
+    }
+
     public static void Attach(ShellSettings settings, IChangeToken sourceToken)
     {
         SourceTokens.Remove(settings);

@@ -59,7 +59,8 @@ internal sealed class ShellProviderBuilder(
         // Blueprint implementations are allowed to reuse a ShellSettings instance. Build every
         // generation from a private copy so dependency expansion and preparation cannot contaminate
         // a later activation or reload of the same blueprint.
-        settings = CloneSettings(settings);
+        var composed = settings;
+        settings = ShellConfigurationGeneration.Clone(composed);
         ShellConfigurationGeneration.ThrowIfChanged(settings, "after composition and before preparation of");
 
         await _featureCatalog.EnsureInitializedAsync(cancellationToken).ConfigureAwait(false);
@@ -97,6 +98,8 @@ internal sealed class ShellProviderBuilder(
 
         cancellationToken.ThrowIfCancellationRequested();
         ShellConfigurationGeneration.ThrowIfChanged(settings, "before preparation of");
+
+        ShellValueReferences.ResolveFeatures(composed, settings);
 
         if (_settingsPreparer is not null)
         {
@@ -170,24 +173,6 @@ internal sealed class ShellProviderBuilder(
             _ => throw new InvalidOperationException(
                 $"CShells permits at most one IShellSettingsPreparer, but {preparers.Count} were registered."),
         };
-    }
-
-    private static ShellSettings CloneSettings(ShellSettings source)
-    {
-        var clone = new ShellSettings(source.Id)
-        {
-            EnabledFeatures = [..source.EnabledFeatures],
-            DisabledFeatures = [..source.DisabledFeatures],
-            FeatureSettingResets = [..source.FeatureSettingResets],
-            ConfigurationData = new Dictionary<string, object>(source.ConfigurationData, StringComparer.OrdinalIgnoreCase),
-        };
-
-        foreach (var (featureName, configurator) in source.FeatureConfigurators)
-            clone.FeatureConfigurators[featureName] = configurator;
-
-        ShellConfigurationGeneration.Copy(source, clone);
-
-        return clone;
     }
 
     private void CopyRootServices(IServiceCollection shellServices)

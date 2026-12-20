@@ -16,7 +16,7 @@ namespace CShells.Lifecycle.Blueprints;
 /// plus an optional <see cref="Configuration"/> subsection whose keys flow into
 /// <see cref="ShellSettings.ConfigurationData"/>.
 /// </remarks>
-public sealed class ConfigurationShellBlueprint : IShellBlueprint
+public sealed class ConfigurationShellBlueprint : IShellBlueprint, IShellBuilderSource
 {
     private readonly IConfiguration _section;
 
@@ -37,22 +37,19 @@ public sealed class ConfigurationShellBlueprint : IShellBlueprint
 
     /// <inheritdoc />
     public Task<ShellSettings> ComposeAsync(CancellationToken cancellationToken = default)
+        => Task.FromResult(CreateBuilder().Build());
+
+    Task<ShellBuilder> IShellBuilderSource.CreateBuilderAsync(bool hasDefaultValues, CancellationToken cancellationToken)
+        => Task.FromResult(CreateBuilder());
+
+    private ShellBuilder CreateBuilder()
     {
         var sourceGeneration = _section.GetReloadToken();
-        var settings = new ShellSettings(new ShellId(Name));
-
-        var configurationSection = _section.GetSection("Configuration");
-        ConfigurationHelper.LoadConfigurationFromSection(configurationSection, settings.ConfigurationData);
-
-        var featuresSection = _section.GetSection("Features");
-        var features = ConfigurationHelper.ParseFeaturesFromConfiguration(featuresSection, Name);
-        ConfigurationHelper.ApplyFeatureEntries(features, settings);
-
+        var builder = new ShellBuilder(Name).Load(_section);
         if (sourceGeneration.HasChanged)
             throw ShellConfigurationGeneration.CreateChangedException(Name, "while composing");
 
-        ShellConfigurationGeneration.Attach(settings, sourceGeneration);
-
-        return Task.FromResult(settings);
+        ShellConfigurationGeneration.Attach(builder.Settings, sourceGeneration);
+        return builder;
     }
 }

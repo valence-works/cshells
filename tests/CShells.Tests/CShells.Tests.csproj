@@ -6,6 +6,7 @@
         <ProjectReference Include="..\..\src\CShells.FastEndpoints\CShells.FastEndpoints.csproj"/>
         <ProjectReference Include="..\..\src\CShells.Management.Api\CShells.Management.Api.csproj"/>
         <ProjectReference Include="..\..\src\CShells.Nuplane\CShells.Nuplane.csproj"/>
+        <ProjectReference Include="..\..\src\CShells.Providers.FluentStorage\CShells.Providers.FluentStorage.csproj"/>
         <ProjectReference Include="..\CShells.DynamicFeatureFixture\CShells.DynamicFeatureFixture.csproj"/>
     </ItemGroup>
 

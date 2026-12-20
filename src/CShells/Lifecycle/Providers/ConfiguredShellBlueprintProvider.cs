@@ -1,5 +1,5 @@
 using CShells.Configuration;
-using CShells.Lifecycle;
+using CShells.Lifecycle.Blueprints;
 
 namespace CShells.Lifecycle.Providers;
 
@@ -39,15 +39,30 @@ internal sealed class ConfiguredShellBlueprintProvider(
 
         public async Task<ShellSettings> ComposeAsync(CancellationToken cancellationToken = default)
         {
-            var settings = await inner.ComposeAsync(cancellationToken).ConfigureAwait(false);
-            if (shellConfigurators.Count == 0)
-                return settings;
-
-            var defaultsBuilder = new ShellBuilder(settings.Id);
+            var defaults = new ShellBuilder(Name);
             foreach (var configurator in shellConfigurators)
-                configurator(defaultsBuilder);
+                configurator(defaults);
 
-            return ShellSettingsMerger.Merge(defaultsBuilder.Build(), settings);
+            var shell = inner is IShellBuilderSource source
+                ? await source.CreateBuilderAsync(defaults.References.Enabled, cancellationToken).ConfigureAwait(false)
+                : new ShellBuilder(await inner.ComposeAsync(cancellationToken).ConfigureAwait(false));
+
+            var composed = ShellValueReferences.IsMaterialized(shell.Settings) ? shell.Settings : null;
+            if (composed is not null)
+                ShellValueReferences.CopyFromComposed(composed, shell.References);
+
+            if (!defaults.References.Enabled && !shell.References.Enabled)
+                return ShellSettingsMerger.Merge(defaults.Settings, shell.Settings);
+
+            defaults = defaults.References.Snapshot(defaults.Settings);
+            if (composed is null)
+                shell = shell.References.Snapshot(shell.Settings);
+
+            var merged = ShellSettingsMerger.Merge(defaults.Settings, shell.Settings);
+            var references = new ShellValueReferences();
+            references.Overlay(defaults.References, defaults.Settings.ConfigurationData.Keys);
+            references.Overlay(shell.References, shell.Settings.ConfigurationData.Keys);
+            return references.Compose(merged, composed?.ConfigurationData);
         }
     }
 

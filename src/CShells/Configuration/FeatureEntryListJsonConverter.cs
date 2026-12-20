@@ -142,7 +142,7 @@ public class FeatureEntryListJsonConverter : JsonConverter<List<FeatureEntry>>
         return entries;
     }
 
-    private static object? CloneJsonElement(JsonElement element) =>
+    internal static object? CloneJsonElement(JsonElement element) =>
         element.ValueKind switch
         {
             JsonValueKind.String => element.GetString(),

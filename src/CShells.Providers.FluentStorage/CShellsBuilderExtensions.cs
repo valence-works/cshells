@@ -1,4 +1,5 @@
 using System.Text.Json;
+using CShells.Configuration;
 using CShells.DependencyInjection;
 using CShells.Lifecycle;
 using FluentStorage.Blobs;
@@ -40,6 +41,7 @@ public static class CShellsBuilderExtensions
             // is also exposed independently for callers that hold a manager reference directly.
             builder.Services.AddSingleton(provider);
             builder.Services.AddSingleton<IShellBlueprintManager>(provider);
+            builder.Services.AddSingleton<IShellConfigStore>(provider);
             builder.AddBlueprintProvider(_ => provider);
 
             return builder;

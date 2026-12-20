@@ -13,7 +13,7 @@ namespace CShells.Providers.FluentStorage;
 /// Re-opens, reads, and deserializes the blob on every <see cref="ComposeAsync"/> call so
 /// updates between reloads are observed.
 /// </summary>
-public sealed class FluentStorageShellBlueprint : IShellBlueprint
+public sealed class FluentStorageShellBlueprint : IShellBlueprint, IShellBuilderSource
 {
     private readonly IBlobStorage _blobStorage;
     private readonly string _blobFullPath;
@@ -44,7 +44,31 @@ public sealed class FluentStorageShellBlueprint : IShellBlueprint
     /// <inheritdoc />
     public async Task<ShellSettings> ComposeAsync(CancellationToken cancellationToken = default)
     {
-        var shellConfig = await ReadBlobAsync(cancellationToken).ConfigureAwait(false);
+        var builder = await CreateBuilderAsync(false, cancellationToken).ConfigureAwait(false);
+        return builder.Build();
+    }
+
+    Task<ShellBuilder> IShellBuilderSource.CreateBuilderAsync(bool hasDefaultValues, CancellationToken cancellationToken)
+        => CreateBuilderAsync(hasDefaultValues, cancellationToken);
+
+    private async Task<ShellBuilder> CreateBuilderAsync(bool hasDefaultValues, CancellationToken cancellationToken)
+    {
+        var config = await ReadConfigAsync(cancellationToken).ConfigureAwait(false);
+        var builder = new ShellBuilder(Name);
+        // Existing blobs expose stringified settings. Preserve that contract unless the shell
+        // opts into named values, which require the original nested feature and array leaves.
+        if (config.Values is null && !hasDefaultValues)
+            return builder.Load(BuildLegacyConfiguration(config));
+
+        ConfigurationHelper.ValidateNoDuplicateFeatures(config.Features, Name);
+        return builder.FromConfiguration(config);
+    }
+
+    internal async Task<ShellConfig> ReadConfigAsync(CancellationToken cancellationToken)
+    {
+        await using var stream = await _blobStorage.OpenReadAsync(_blobFullPath, cancellationToken).ConfigureAwait(false);
+        var shellConfig = await JsonSerializer.DeserializeAsync<ShellConfig>(stream, _jsonOptions, cancellationToken).ConfigureAwait(false)
+            ?? throw new InvalidOperationException($"Failed to deserialize shell configuration from blob '{_blobFullPath}'.");
 
         if (!string.Equals(shellConfig.Name, Name, StringComparison.OrdinalIgnoreCase))
         {
@@ -52,22 +76,10 @@ public sealed class FluentStorageShellBlueprint : IShellBlueprint
                 $"Blob '{_blobFullPath}' declares shell '{shellConfig.Name}' but this blueprint is registered under name '{Name}'.");
         }
 
-        // Delegate the shape-handling (features array / object / map, settings flattening) to
-        // the existing ConfigurationShellBlueprint by binding into an in-memory IConfiguration
-        // snapshot built from this compose cycle's blob content.
-        var inMemory = BuildInMemoryConfiguration(shellConfig);
-        var inner = new ConfigurationShellBlueprint(Name, inMemory);
-        return await inner.ComposeAsync(cancellationToken).ConfigureAwait(false);
+        return shellConfig;
     }
 
-    private async Task<ShellConfig> ReadBlobAsync(CancellationToken cancellationToken)
-    {
-        await using var stream = await _blobStorage.OpenReadAsync(_blobFullPath, cancellationToken).ConfigureAwait(false);
-        return await JsonSerializer.DeserializeAsync<ShellConfig>(stream, _jsonOptions, cancellationToken).ConfigureAwait(false)
-            ?? throw new InvalidOperationException($"Failed to deserialize shell configuration from blob '{_blobFullPath}'.");
-    }
-
-    private static IConfiguration BuildInMemoryConfiguration(ShellConfig config)
+    private static IConfiguration BuildLegacyConfiguration(ShellConfig config)
     {
         var pairs = new Dictionary<string, string?>();
         for (var i = 0; i < config.Features.Count; i++)
@@ -100,7 +112,7 @@ public sealed class FluentStorageShellBlueprint : IShellBlueprint
 /// or its DI registration.
 /// </para>
 /// </remarks>
-public sealed class FluentStorageShellBlueprintProvider : IShellBlueprintProvider, IShellBlueprintManager
+public sealed class FluentStorageShellBlueprintProvider : IShellBlueprintProvider, IShellBlueprintManager, IShellConfigStore
 {
     private readonly IBlobStorage _blobStorage;
     private readonly string _path;
@@ -214,36 +226,30 @@ public sealed class FluentStorageShellBlueprintProvider : IShellBlueprintProvide
     }
 
     /// <inheritdoc />
-    public async Task CreateAsync(ShellSettings settings, CancellationToken cancellationToken = default)
+    public Task CreateAsync(ShellSettings settings, CancellationToken cancellationToken = default)
+        => CreateConfigAsync(ToShellConfig(Guard.Against.Null(settings)), cancellationToken);
+
+    /// <inheritdoc />
+    public Task UpdateAsync(ShellSettings settings, CancellationToken cancellationToken = default)
+        => UpdateConfigAsync(ToShellConfig(Guard.Against.Null(settings)), cancellationToken);
+
+    /// <inheritdoc />
+    public async Task<ShellConfig?> ReadConfigAsync(string name, CancellationToken cancellationToken = default)
     {
-        Guard.Against.Null(settings);
-        var name = Guard.Against.NullOrWhiteSpace(settings.Id.Name);
+        var provided = await GetAsync(name, cancellationToken).ConfigureAwait(false);
+        if (provided is null)
+            return null;
 
-        var fullPath = ResolveBlobPath(name);
-        if (await _blobStorage.ExistsAsync(fullPath, cancellationToken).ConfigureAwait(false))
-        {
-            throw new InvalidOperationException(
-                $"A blueprint for '{name}' already exists at '{fullPath}'. Use UpdateAsync to replace it.");
-        }
-
-        await WriteBlobAsync(fullPath, settings, cancellationToken).ConfigureAwait(false);
+        return await ((FluentStorageShellBlueprint)provided.Blueprint).ReadConfigAsync(cancellationToken).ConfigureAwait(false);
     }
 
     /// <inheritdoc />
-    public async Task UpdateAsync(ShellSettings settings, CancellationToken cancellationToken = default)
-    {
-        Guard.Against.Null(settings);
-        var name = Guard.Against.NullOrWhiteSpace(settings.Id.Name);
+    public Task CreateConfigAsync(ShellConfig config, CancellationToken cancellationToken = default)
+        => WriteConfigAsync(config, false, cancellationToken);
 
-        var fullPath = ResolveBlobPath(name);
-        if (!await _blobStorage.ExistsAsync(fullPath, cancellationToken).ConfigureAwait(false))
-        {
-            throw new InvalidOperationException(
-                $"No blueprint exists for '{name}' at '{fullPath}'. Use CreateAsync to add one.");
-        }
-
-        await WriteBlobAsync(fullPath, settings, cancellationToken).ConfigureAwait(false);
-    }
+    /// <inheritdoc />
+    public Task UpdateConfigAsync(ShellConfig config, CancellationToken cancellationToken = default)
+        => WriteConfigAsync(config, true, cancellationToken);
 
     /// <inheritdoc />
     public async Task DeleteAsync(string name, CancellationToken cancellationToken = default)
@@ -268,9 +274,19 @@ public sealed class FluentStorageShellBlueprintProvider : IShellBlueprintProvide
             ? blobName[..^".json".Length]
             : blobName;
 
-    private async Task WriteBlobAsync(string fullPath, ShellSettings settings, CancellationToken cancellationToken)
+    private async Task WriteConfigAsync(ShellConfig config, bool replace, CancellationToken cancellationToken)
     {
-        var config = ToShellConfig(settings);
+        Guard.Against.Null(config);
+        var name = Guard.Against.NullOrWhiteSpace(config.Name);
+        var fullPath = ResolveBlobPath(name);
+        var exists = await _blobStorage.ExistsAsync(fullPath, cancellationToken).ConfigureAwait(false);
+        if (exists != replace)
+            throw new InvalidOperationException(exists
+                ? $"A blueprint for '{name}' already exists at '{fullPath}'. Use update to replace it."
+                : $"No blueprint exists for '{name}' at '{fullPath}'. Use create to add one.");
+
+        // Check local declarations without resolving references that may require host defaults.
+        _ = new ShellBuilder(name).FromConfiguration(config);
         var payload = JsonSerializer.SerializeToUtf8Bytes(config, _jsonOptions);
         using var stream = new MemoryStream(payload);
         await _blobStorage.WriteAsync(fullPath, stream, append: false, cancellationToken).ConfigureAwait(false);
@@ -278,6 +294,10 @@ public sealed class FluentStorageShellBlueprintProvider : IShellBlueprintProvide
 
     private static ShellConfig ToShellConfig(ShellSettings settings)
     {
+        if (ShellValueReferences.IsMaterialized(settings))
+            throw new InvalidOperationException(
+                "Use IShellConfigStore to edit the authored definition of a shell with named values.");
+
         var features = settings.EnabledFeatures
             .Select(name => new FeatureEntry { Name = name })
             .ToList();

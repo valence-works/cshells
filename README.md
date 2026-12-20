@@ -516,6 +516,10 @@ builder.AddShells(cshells =>
 
 `DatabaseShellBlueprint` is your `IShellBlueprint` implementation that composes fresh `ShellSettings` for a tenant.
 
+### Reusing configuration values
+
+Declare a shell-local `Values` map and use `"$value:RetryLimit"` as a setting in `Configuration` or `Features`. See [named values](wiki/Feature-Configuration.md#named-values) for examples, precedence and editing stored definitions.
+
 ### Preparing settings before feature activation
 
 An application can register one root-owned `IShellSettingsPreparer` to validate or materialize configuration for the complete resolved feature set:
