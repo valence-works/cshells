@@ -91,10 +91,7 @@ internal static class FeatureAssemblyResolver
 
             try
             {
-                // Assembly.Load honors ambient contextual reflection, which may belong to a plugin.
-                var assembly = AssemblyLoadContext.CurrentContextualReflectionContext is { IsCollectible: true }
-                    ? AssemblyLoadContext.Default.LoadFromAssemblyName(name)
-                    : Assembly.Load(name);
+                var assembly = LoadHostAssembly(name);
                 if (!assembly.IsCollectible)
                     result.Add(assembly);
             }
@@ -106,6 +103,12 @@ internal static class FeatureAssemblyResolver
 
         return result.AsReadOnly();
     }
+
+    // Assembly.Load honors ambient contextual reflection, which may belong to a plugin.
+    internal static Assembly LoadHostAssembly(AssemblyName name) =>
+        AssemblyLoadContext.CurrentContextualReflectionContext is { IsCollectible: true }
+            ? AssemblyLoadContext.Default.LoadFromAssemblyName(name)
+            : Assembly.Load(name);
 
     // GetAssemblies also returns collectible plugins. End the snapshot's lifetime before
     // loading missing dependencies, which can run arbitrary assembly resolution callbacks.

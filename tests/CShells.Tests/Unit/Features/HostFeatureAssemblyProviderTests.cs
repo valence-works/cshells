@@ -7,10 +7,29 @@ namespace CShells.Tests.Unit.Features;
 
 public class HostFeatureAssemblyProviderTests
 {
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task HostDiscoveryIgnoresCollectibleCopyWhileExplicitDiscoveryKeepsIt(bool useContextualReflection)
+    [Fact]
+    public void LoadHostAssembly_IgnoresCollectibleContextualReflection()
+    {
+        var hostAssembly = typeof(CShellsBuilder).Assembly;
+        var context = new AssemblyLoadContext("isolated dependency", isCollectible: true);
+        try
+        {
+            context.LoadFromAssemblyPath(hostAssembly.Location);
+            using var scope = context.EnterContextualReflection();
+
+            // Exercise the fallback directly even if a previous test warmed the host lookup.
+            var resolved = FeatureAssemblyResolver.LoadHostAssembly(hostAssembly.GetName());
+
+            Assert.Same(hostAssembly, resolved);
+        }
+        finally
+        {
+            context.Unload();
+        }
+    }
+
+    [Fact]
+    public async Task HostDiscoveryIgnoresCollectibleCopyWhileExplicitDiscoveryKeepsIt()
     {
         const string name = "CShells.DynamicFeatureFixture";
         var context = new AssemblyLoadContext("isolated feature", isCollectible: true);
@@ -19,7 +38,6 @@ public class HostFeatureAssemblyProviderTests
             var plugin = context.LoadFromAssemblyPath(Path.Combine(AppContext.BaseDirectory, name + ".dll"));
             var services = new ServiceCollection();
             using var provider = services.BuildServiceProvider();
-            using var scope = useContextualReflection ? context.EnterContextualReflection() : default;
 
             var host = new CShellsBuilder(services);
             var assemblies = await host.BuildFeatureAssembliesAsync(provider);
