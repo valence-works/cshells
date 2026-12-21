@@ -421,6 +421,15 @@ public class NamedValueTests
         await provider.CreateConfigAsync(JsonSerializer.Deserialize<ShellConfig>("""
             { "Name":"shop", "Features":{"ValueConsumer":{"Policy":{"Retries":"$value:Limit"}}} }
             """)!);
+        // Legacy blobs project nested settings as a single string. A ShellConfig describes the authored tree.
+        var stored = (await provider.GetAsync("shop"))!.Blueprint;
+        var legacy = await stored.ComposeAsync();
+        Assert.Contains("ValueConsumer:Policy", legacy.ConfigurationData.Keys);
+        Assert.DoesNotContain("ValueConsumer:Policy:Retries", legacy.ConfigurationData.Keys);
+        var authored = new ShellBuilder("shop").FromConfiguration((await provider.ReadConfigAsync("shop"))!);
+        var preview = ShellConfigurationInspector.Inspect(authored, defaults: new ShellBuilder("shop").WithValue("Limit", 6));
+        Assert.Equal("6", preview.BindingPreview["ValueConsumer:Policy:Retries"].GetValue());
+
         await using var host = Build(b => b.ConfigureAllShells(s => s.WithValue("Limit", 6))
             .WithFluentStorageBlueprints(storage));
         var active = await host.GetRequiredService<IShellRegistry>().ActivateAsync("shop");

@@ -102,6 +102,42 @@ public class ShellConfigurationInspectorTests
     }
 
     [Fact]
+    public void PartialCatalog_RetainsKnownDependencies_AndRecognizesAnIndependentPath()
+    {
+        var shell = new ShellBuilder("shop").WithFeature("Orders")
+            .WithConfiguration("Common:Limit", "5");
+        ShellFeatureDescriptor[] catalog =
+        [
+            new("Orders") { Dependencies = ["Absent", "Common"] },
+            new("Common")
+        ];
+
+        var result = ShellConfigurationInspector.Inspect(shell, catalog);
+        Assert.Equal(["Common", "Orders"], result.EnabledFeatures);
+        Assert.Equal(["Common"], result.ImplicitFeatures);
+        Assert.True(result.BindingPreview["Common:Limit"].IsConditional);
+        Assert.Equal("5", result.BindingPreview["Common:Limit"].GetValue());
+        Assert.Equal(new("MissingDependency", "Orders", "Absent", true), Assert.Single(result.Diagnostics));
+
+        shell.WithFeature("Common");
+        var independent = ShellConfigurationInspector.Inspect(shell, catalog);
+        Assert.False(independent.BindingPreview["Common:Limit"].IsConditional);
+    }
+
+    [Theory]
+    [InlineData("Absent", "Orders")]
+    [InlineData("Orders", "Absent")]
+    public void PartialCatalog_MissingEdgeCannotHideAKnownCycle(string first, string second)
+    {
+        var shell = new ShellBuilder("shop").WithFeature("Orders", f => f.WithSetting("Limit", 5));
+        var result = ShellConfigurationInspector.Inspect(shell, [new("Orders") { Dependencies = [first, second] }]);
+
+        Assert.Equal(new("DependencyCycle", "Orders", null, false), Assert.Single(result.Diagnostics));
+        Assert.Empty(result.EnabledFeatures);
+        Assert.Empty(result.BindingPreview);
+    }
+
+    [Fact]
     public void StoredDefinition_HonorsNestedEscapesLiteralAliasesAndLegacyOptIn()
     {
         var definition = JsonSerializer.Deserialize<ShellConfig>("""

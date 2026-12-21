@@ -10,7 +10,7 @@ public static class ShellConfigurationInspector
     private static readonly StringComparer Names = StringComparer.OrdinalIgnoreCase;
 
     /// <summary>Preview settings using the same shell inputs and feature metadata as the target host.</summary>
-    /// <param name="shell">The builder before Build, populated from a shell section, ShellConfig or code.</param>
+    /// <param name="shell">The builder before Build. ShellConfig represents the authored tree. Provider-specific transformations such as legacy FluentStorage stringification are outside this preview.</param>
     /// <param name="catalog">Known feature descriptors. Only names and dependencies are read.</param>
     /// <param name="catalogIsComplete">Set to true only when the catalog describes all available features.</param>
     /// <param name="hostConfiguration">Optional root configuration for feature section fallback.</param>
@@ -75,29 +75,41 @@ public static class ShellConfigurationInspector
         List<ShellInspectionDiagnostic> diagnostics)
     {
         // Resolve each known root independently so one broken dependency does not hide unrelated settings.
-        var resolver = new FeatureDependencyResolver();
         var ordered = new List<string>();
         var seen = new HashSet<string>(Names);
+        var confirmed = new HashSet<string>(Names);
+        var missing = new HashSet<ShellInspectionDiagnostic>();
         foreach (var root in requested.Where(catalog.ContainsKey))
         {
             try
             {
-                foreach (var feature in resolver.GetOrderedFeatures([root], catalog))
+                // Publish missing edges only for acyclic branches so a cycle takes precedence
+                // regardless of the declaration order of its siblings.
+                List<ShellInspectionDiagnostic>? gaps = null;
+                var branch = FeatureDependencyResolver.OrderFeatures([root], catalog, (parent, dependency) =>
+                    (gaps ??= []).Add(new("MissingDependency", parent, dependency, !complete)));
+                if (gaps is not null)
+                {
+                    missing.UnionWith(gaps);
+                    if (complete)
+                        continue;
+                    conditional.UnionWith(branch);
+                }
+                else
+                    confirmed.UnionWith(branch);
+
+                foreach (var feature in branch)
                     if (seen.Add(feature))
                         ordered.Add(feature);
-            }
-            catch (FeatureNotFoundException missing)
-            {
-                // More metadata can fill a missing edge but cannot repair a known cycle.
-                if (!complete)
-                    conditional.Add(root);
-                diagnostics.Add(new("MissingDependency", missing.DependentFeatureName ?? root, missing.FeatureName, !complete));
             }
             catch (InvalidOperationException)
             {
                 diagnostics.Add(new("DependencyCycle", root, null, false));
             }
         }
+        diagnostics.AddRange(missing);
+        // A known dependency is provisional only if every path to it is provisional.
+        conditional.ExceptWith(confirmed);
         return ordered;
     }
 
@@ -109,7 +121,7 @@ public static class ShellConfigurationInspector
         var snapshot = new ShellSettings(settings.Id) { ConfigurationData = settings.ConfigurationData };
         IConfiguration configuration = host is null ? snapshot.GetConfigurationRoot() : new ShellConfiguration(snapshot, host);
         var preview = new Dictionary<string, InspectedSetting>(Names);
-        foreach (var feature in enabled.Concat(conditional))
+        foreach (var feature in enabled.Union(conditional, Names))
         {
             // Use the binder's whole-section lookup, never a per-key fallback or a scan of all host settings.
             var section = configuration.GetSection(feature);

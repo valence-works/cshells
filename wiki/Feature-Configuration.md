@@ -167,11 +167,13 @@ var valid = int.TryParse(orders.GetValue(), out var retries); // true, 5
 var consumers = result.GetConsumers("RetryLimit"); // Orders and Inventory
 ```
 
-For a configuration file, use `new ShellBuilder(section.Key).FromConfiguration(section)` with the section for a single shell. For a stored definition, use `new ShellBuilder(config.Name).FromConfiguration(config)`. Parsing and malformed input errors belong to those existing loaders. Pass a separate builder as `defaults` to include the data supplied by `ConfigureAllShells`. Supply stable inputs during the call. The result holds a snapshot and never invokes the application's callbacks.
+For a configuration file, use `new ShellBuilder(section.Key).FromConfiguration(section)` with the section for a single shell. Pass a separate builder as `defaults` to include the data supplied by `ConfigureAllShells`. Supply stable inputs during the call. The result holds a snapshot and never invokes the application's callbacks.
+
+For a stored definition, `new ShellBuilder(config.Name).FromConfiguration(config)` inspects the **authored tree**. Parsing errors belong to the existing loaders. Check how the target provider projects the tree before using the preview to validate a deployment. In particular, legacy FluentStorage shells with no local or inherited `Values` stringify nested settings. A path such as `Orders:Policy:Retries` in the authored tree then lives inside a single string at `Orders:Policy` at runtime. Use the provider's composed settings to check those legacy paths. FluentStorage preserves nested leaves when named values are enabled.
 
 ### What the catalog establishes
 
-Omit the catalog or supply just the known descriptors for a preliminary inspection. Only feature names and dependencies are needed. `EnabledFeatures` lists the known dependency order, including `ImplicitFeatures`. Missing metadata for a requested feature leaves it in `UnknownFeatures`. Preliminary results include possible settings for such features and mark them `IsConditional`.
+Omit the catalog or supply just the known descriptors for a preliminary inspection. Only feature names and dependencies are needed. `EnabledFeatures` lists the known dependency order, including `ImplicitFeatures`. Missing metadata for a requested feature leaves it in `UnknownFeatures`. The preview marks settings as `IsConditional` when their feature is unknown or reachable only via incomplete dependency graphs. A missing dependency leaves known siblings visible. A known cycle excludes the affected branch from the binding preview.
 
 Pass `catalogIsComplete: true` only with the full target catalog. An explicitly empty catalog means no features are available. Unknown features then retain their original tokens in `Settings` and disappear from `BindingPreview`. Disabled and reset settings follow the same precedence rules as activation.
 

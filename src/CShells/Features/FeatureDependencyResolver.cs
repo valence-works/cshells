@@ -64,14 +64,20 @@ public class FeatureDependencyResolver
     {
         Guard.Against.Null(featureNames);
         Guard.Against.Null(features);
+        return OrderFeatures(featureNames, features, null);
+    }
 
+    // Inspection can record a missing edge and keep exploring known siblings. Activation stays strict.
+    internal static List<string> OrderFeatures(IEnumerable<string> featureNames,
+        IReadOnlyDictionary<string, ShellFeatureDescriptor> features, Action<string, string>? missingDependency)
+    {
         var result = new List<string>();
         var visited = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var visiting = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         foreach (var featureName in featureNames)
         {
-            ResolveDependenciesRecursive(featureName, null, features, visited, visiting, result);
+            ResolveDependenciesRecursive(featureName, null, features, visited, visiting, result, missingDependency);
         }
 
         return result;
@@ -97,7 +103,8 @@ public class FeatureDependencyResolver
         IReadOnlyDictionary<string, ShellFeatureDescriptor> features,
         HashSet<string> visited,
         HashSet<string> visiting,
-        List<string> result)
+        List<string> result,
+        Action<string, string>? missingDependency = null)
     {
         // Already fully processed - skip
         if (visited.Contains(featureName))
@@ -111,7 +118,14 @@ public class FeatureDependencyResolver
 
         // Validate feature exists
         if (!features.TryGetValue(featureName, out var descriptor))
+        {
+            if (dependentFeature is not null && missingDependency is not null)
+            {
+                missingDependency(dependentFeature.Id, featureName);
+                return;
+            }
             throw dependentFeature != null ? new(featureName, dependentFeature.Id) : new FeatureNotFoundException(featureName);
+        }
 
         // Mark as being processed (gray)
         visiting.Add(featureName);
@@ -119,7 +133,7 @@ public class FeatureDependencyResolver
         // Process all dependencies first (depth-first traversal)
         foreach (var dependency in descriptor.Dependencies)
         {
-            ResolveDependenciesRecursive(dependency, descriptor, features, visited, visiting, result);
+            ResolveDependenciesRecursive(dependency, descriptor, features, visited, visiting, result, missingDependency);
         }
 
         // Done processing this feature - mark as complete (black) and add to result
