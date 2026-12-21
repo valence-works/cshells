@@ -520,7 +520,7 @@ public sealed class ShellGenerationBuildLeaseTests
         Assert.Same(primaryFailure, targets.Failure!.InnerException);
         Assert.Equal(1, registry.RetainedBuildLeaseCount);
         Assert.Equal(0, GetDisposeAttempts(targets.Lease));
-        Assert.Equal(0, GetProbeDisposeCount(targets.Probe));
+        Assert.Equal(0, targets.ProbeDisposeCount);
 
         var replacement = await registry.ActivateAsync("lifecycle-retention");
         Assert.Equal(2, replacement.Descriptor.Generation);
@@ -549,7 +549,7 @@ public sealed class ShellGenerationBuildLeaseTests
         Assert.Empty(registry.GetAll("provider-retention"));
         Assert.Equal(1, registry.RetainedBuildLeaseCount);
         Assert.Equal(0, GetDisposeAttempts(targets.Lease));
-        Assert.Equal(1, GetProbeDisposeCount(targets.Probe));
+        Assert.Equal(1, targets.ProbeDisposeCount);
 
         AssertCollectedShellAndProvider(targets);
         Assert.True(IsAlive(targets.Lease));
@@ -623,7 +623,6 @@ public sealed class ShellGenerationBuildLeaseTests
         var lease = participant.LastLease!;
         var shellReference = new WeakReference<IShell>(shell);
         var providerReference = new WeakReference<IServiceProvider>(provider);
-        var probeReference = new WeakReference<RetentionProviderProbe>(probe);
         var drain = await registry.DrainAsync(shell);
         Exception? failure = null;
         try
@@ -641,7 +640,8 @@ public sealed class ShellGenerationBuildLeaseTests
         Assert.Same(failure, lateFailure);
         Assert.Null(shell.Drain);
 
-        return new RetentionTargets(shellReference, providerReference, lease, probeReference, failure);
+        // The probe can be collected once this helper returns. Capture its count after both drain observations.
+        return new RetentionTargets(shellReference, providerReference, lease, probe.DisposeCount, failure);
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
@@ -666,15 +666,11 @@ public sealed class ShellGenerationBuildLeaseTests
     private static int GetDisposeAttempts(WeakReference<WeakRetentionLease> reference) =>
         reference.TryGetTarget(out var lease) ? lease.DisposeAttempts : -1;
 
-    [MethodImpl(MethodImplOptions.NoInlining)]
-    private static int GetProbeDisposeCount(WeakReference<RetentionProviderProbe> reference) =>
-        reference.TryGetTarget(out var probe) ? probe.DisposeCount : -1;
-
     private sealed record RetentionTargets(
         WeakReference<IShell> Shell,
         WeakReference<IServiceProvider> Provider,
         WeakReference<WeakRetentionLease> Lease,
-        WeakReference<RetentionProviderProbe> Probe,
+        int ProbeDisposeCount,
         Exception? Failure);
 
     private sealed class RecordingParticipant(
