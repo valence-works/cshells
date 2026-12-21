@@ -189,6 +189,8 @@ Pass `catalogIsComplete: true` only with the full target catalog. An explicitly 
 - `BindingPreview` looks up each feature by name. If the shell has any part of the Orders section, the binder uses that section as a whole. Otherwise an optional `hostConfiguration` can supply Orders with source `Host`. When `HostConfigurationSupplied` is false, absent sections may still receive values at runtime.
 - `GetAuthoredValue()` and `GetValue()` return scalar text. A missing reference under evaluation gives a null result. These methods can reveal secrets. Ordinary JSON serialization and string formatting expose metadata only. Treat feature names, paths and alias names as public identifiers.
 
+**When inspecting untrusted definitions**, omit `hostConfiguration` or supply a filtered view containing only sections, keys and values the recipient may read. A requested feature name can select a host section even when that feature is absent from a partial catalog. Apply the same access checks to shell defaults and to any output you share.
+
 Inspection stops before application code runs. Host patches, options-type-specific section lookup, typed binding, validation and code-first feature callbacks may change the outcome. A clean inspection alone cannot establish that the shell will activate.
 
 ---

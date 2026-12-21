@@ -13,7 +13,7 @@ public static class ShellConfigurationInspector
     /// <param name="shell">The builder before Build. ShellConfig represents the authored tree. Provider-specific transformations such as legacy FluentStorage stringification are outside this preview.</param>
     /// <param name="catalog">Known feature descriptors. Only names and dependencies are read.</param>
     /// <param name="catalogIsComplete">Set to true only when the catalog describes all available features.</param>
-    /// <param name="hostConfiguration">Optional root configuration for feature section fallback.</param>
+    /// <param name="hostConfiguration">Optional fallback. Feature names can select host sections even in preliminary inspection. Supply only sections the preview recipient may read.</param>
     /// <param name="defaults">Optional shell defaults, as supplied to ConfigureAllShells.</param>
     public static ShellConfigurationInspection Inspect(ShellBuilder shell, IEnumerable<ShellFeatureDescriptor>? catalog = null,
         bool catalogIsComplete = false, IConfiguration? hostConfiguration = null, ShellBuilder? defaults = null)
