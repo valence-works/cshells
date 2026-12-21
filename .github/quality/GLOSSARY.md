@@ -22,6 +22,9 @@ A PR that adds public vocabulary adds it here and retires any synonym in the sam
 | Blueprint manager | An optional writer that persists create, update and delete for a mutable blueprint source. | keep | A blueprint is mutable if and only if it has a manager. |
 | Named value | A shell-local string, number or boolean referenced by a whole setting using `$value:Alias`. | keep | Declared in `Values` or with `ShellBuilder.WithValue`. |
 | Authored shell configuration | The editable `ShellConfig` with its named values and original references. | keep | Mutable providers can expose `IShellConfigStore` to read and persist it. |
+| Shell configuration inspection | A detached preview of one shell's winning settings, feature dependencies and resolution diagnostics before host preparation. | keep | `ShellConfigurationInspector.Inspect` works offline with caller-supplied metadata. |
+| Inspected setting | A scalar at a winning path, with its source and optional named value reference. | keep | Read the contents explicitly. A conditional setting depends on unconfirmed feature availability. |
+| Binding preview | The feature sections visible after whole-section host fallback, assuming no host patches. | keep | Inspection does not perform type conversion or execute feature code. |
 | Shell settings | The composed definition of a shell: name, enabled/disabled features, shell configuration. | keep | Used for composition and runtime binding. |
 | Shell configuration | The per-shell key/value tree surfaced as `IConfiguration` inside the shell. | keep | |
 | Feature configuration | The subtree of shell configuration owned by one feature and bound into its options. | keep | Preferred over "feature settings". Rename the public members only when they are touched for other reasons. |

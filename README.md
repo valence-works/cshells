@@ -520,6 +520,8 @@ builder.AddShells(cshells =>
 
 Declare a shell-local `Values` map and use `"$value:RetryLimit"` as a setting in `Configuration` or `Features`. See [named values](wiki/Feature-Configuration.md#named-values) for examples, precedence and editing stored definitions.
 
+Use [`ShellConfigurationInspector`](wiki/Feature-Configuration.md#inspect-a-shell-without-activation) to check references, dependencies and host fallback without activating a shell.
+
 ### Preparing settings before feature activation
 
 An application can register one root-owned `IShellSettingsPreparer` to validate or materialize configuration for the complete resolved feature set:

@@ -146,6 +146,51 @@ A save replaces the stored definition. Reload is a separate operation. Runtime p
 
 ---
 
+## Inspect a shell without activation
+
+Use `ShellConfigurationInspector` from the CShells package to check one definition before starting an application. An editor can validate the resolved number and still preserve the original reference when saving.
+
+```csharp
+using CShells.Configuration;
+using CShells.Features;
+
+var shell = new ShellBuilder("shop")
+    .WithValue("RetryLimit", 5)
+    .WithFeature("Orders", f => f.WithSetting("MaxRetries", "$value:RetryLimit"))
+    .WithFeature("Inventory", f => f.WithSetting("MaxRetries", "$value:RetryLimit"))
+    .WithFeature("Customers", f => f.WithSetting("MaxRetries", 5));
+
+ShellFeatureDescriptor[] catalog = [new("Orders"), new("Inventory"), new("Customers")];
+var result = ShellConfigurationInspector.Inspect(shell, catalog, catalogIsComplete: true);
+var orders = result.BindingPreview["Orders:MaxRetries"];
+var valid = int.TryParse(orders.GetValue(), out var retries); // true, 5
+var consumers = result.GetConsumers("RetryLimit"); // Orders and Inventory
+```
+
+For a configuration file, use `new ShellBuilder(section.Key).FromConfiguration(section)` with the section for a single shell. For a stored definition, use `new ShellBuilder(config.Name).FromConfiguration(config)`. Parsing and malformed input errors belong to those existing loaders. Pass a separate builder as `defaults` to include the data supplied by `ConfigureAllShells`. Supply stable inputs during the call. The result holds a snapshot and never invokes the application's callbacks.
+
+### What the catalog establishes
+
+Omit the catalog or supply just the known descriptors for a preliminary inspection. Only feature names and dependencies are needed. `EnabledFeatures` lists the known dependency order, including `ImplicitFeatures`. Missing metadata for a requested feature leaves it in `UnknownFeatures`. Preliminary results include possible settings for such features and mark them `IsConditional`.
+
+Pass `catalogIsComplete: true` only with the full target catalog. An explicitly empty catalog means no features are available. Unknown features then retain their original tokens in `Settings` and disappear from `BindingPreview`. Disabled and reset settings follow the same precedence rules as activation.
+
+| Diagnostic code | Meaning |
+|---|---|
+| `MissingValue` | `Path` uses the undeclared alias in `RelatedName`. A missing feature reference is conditional when feature availability is uncertain. |
+| `MissingDependency` | The feature in `Path` requires `RelatedName`. A partial catalog can leave this dependency unconfirmed. |
+| `DependencyCycle` | The requested feature in `Path` reaches a cycle. |
+
+### Reading the two views
+
+- `Settings` uses colon-separated paths and shows the winning shell inputs before `IShellSettingsPreparer`. `Source` distinguishes `Configuration` from `Feature`. `Reference` identifies an alias even when a literal would yield exactly the same value.
+- `BindingPreview` looks up each feature by name. If the shell has any part of the Orders section, the binder uses that section as a whole. Otherwise an optional `hostConfiguration` can supply Orders with source `Host`. When `HostConfigurationSupplied` is false, absent sections may still receive values at runtime.
+- `GetAuthoredValue()` and `GetValue()` return scalar text. A missing reference under evaluation gives a null result. These methods can reveal secrets. Ordinary JSON serialization and string formatting expose metadata only. Treat feature names, paths and alias names as public identifiers.
+
+Inspection stops before application code runs. Host patches, options-type-specific section lookup, typed binding, validation and code-first feature callbacks may change the outcome. A clean inspection alone cannot establish that the shell will activate.
+
+---
+
 ## Array Feature Settings
 
 Place settings in a mixed array of strings and objects (the original syntax, still fully supported):

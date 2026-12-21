@@ -17,6 +17,93 @@ namespace CShells.Tests.Integration.Lifecycle;
 public class NamedValueTests
 {
     [Fact]
+    public async Task Inspection_MatchesThePreparationInput_WithoutInvokingTheHostOrChangingTheBuilder()
+    {
+        static void Defaults(ShellBuilder builder) => builder
+            .WithValue("Limit", 2)
+            .WithConfiguration("WebRouting:Path", "$value:Route")
+            .WithFeature("CommonFeature", f => f.WithSetting("Reset", "$value:Missing"))
+            .WithFeature("DisabledConsumer", f => f.WithSetting("Ignored", "$value:Missing"));
+
+        var config = Read("""
+            {
+              "Values": { "Limit": 4, "Route": "/shop" },
+              "Configuration": { "ValueConsumer": { "Count": "$value:Shadowed" } },
+              "Features": {
+                "CommonFeature": true, "DisabledConsumer": false,
+                "ValueConsumer": { "Count": "$value:Limit", "Policy": { "Retries": "$value:Override" } },
+                "Uninstalled": { "Text": "$value:Unknown" }
+              }
+            }
+            """, new() { ["CShells:Shells:shop:Features:ValueConsumer:Policy:Retries"] = "9" });
+        var defaults = new ShellBuilder("shop");
+        Defaults(defaults);
+        var input = new ShellBuilder("shop").FromConfiguration(config.GetSection("CShells:Shells:shop"));
+        var probe = new Probe();
+        await using var host = Build(b => b.ConfigureAllShells(Defaults).WithConfigurationProvider(config), probe);
+        var catalog = await host.GetRequiredService<IRuntimeFeatureCatalog>().GetSnapshotAsync();
+        var inspection = ShellConfigurationInspector.Inspect(input, catalog.FeatureDescriptors,
+            catalogIsComplete: true, defaults: defaults);
+        Assert.Empty(inspection.Diagnostics);
+        Assert.Empty(probe.Calls);
+        Assert.Equal(ShellSettingSource.Configuration, inspection.Settings["WebRouting:Path"].Source);
+        Assert.Equal("9", inspection.Settings["ValueConsumer:Policy:Retries"].GetAuthoredValue());
+        Assert.Equal("$value:Limit", input.Build().ConfigurationData["ValueConsumer:Count"]);
+
+        var active = await host.GetRequiredService<IShellRegistry>().ActivateAsync("shop");
+        var context = Assert.Single(probe.Calls);
+        Assert.Equal(context.RequestedFeatureIds, inspection.RequestedFeatures);
+        Assert.Equal(context.EnabledFeatureIds, inspection.EnabledFeatures);
+        Assert.Equal(context.ImplicitFeatureIds, inspection.ImplicitFeatures);
+        Assert.Equal(context.DisabledFeatureIds, inspection.DisabledFeatures);
+        Assert.Equal(context.UnknownFeatureIds, inspection.UnknownFeatures);
+        Assert.Equal(context.ConfigurationData.Count, inspection.Settings.Count);
+        foreach (var (key, value) in context.ConfigurationData)
+            Assert.Equal(value, inspection.Settings[key].GetValue());
+        Assert.Equal("4", inspection.BindingPreview["ValueConsumer:Count"].GetValue());
+        Assert.Equal(8, active.ServiceProvider.GetRequiredService<Observed>().Direct);
+    }
+
+    [Theory]
+    [InlineData(true, 1)]
+    [InlineData(false, 7)]
+    public async Task Inspection_PreviewsTheSameWholeSectionAsTheBinder(bool supplySection, int expected)
+    {
+        var root = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["ValueConsumer:Count"] = "7",
+            ["ValueConsumer:Policy:Retries"] = "3"
+        }).Build();
+        void Configure(ShellBuilder builder)
+        {
+            builder.WithFeature("ValueConsumer");
+            if (supplySection)
+                builder.WithConfiguration("ValueConsumer:Enabled", "true");
+        }
+
+        var input = new ShellBuilder("shop");
+        Configure(input);
+        await using var host = ShellRegistryActivateTests.BuildHost(
+            b => b.WithAssemblyContaining<NamedValueTests>().AddShell("shop", Configure),
+            services => services.AddSingleton<IConfiguration>(root));
+        var catalog = await host.GetRequiredService<IRuntimeFeatureCatalog>().GetSnapshotAsync();
+        var inspection = ShellConfigurationInspector.Inspect(input, catalog.FeatureDescriptors, true, root);
+        Assert.True(inspection.HostConfigurationSupplied);
+        Assert.DoesNotContain("ValueConsumer:Count", inspection.Settings.Keys);
+        if (supplySection)
+            Assert.DoesNotContain("ValueConsumer:Count", inspection.BindingPreview.Keys);
+        else
+        {
+            Assert.Equal(ShellSettingSource.Host, inspection.BindingPreview["ValueConsumer:Count"].Source);
+            Assert.Equal("7", inspection.BindingPreview["ValueConsumer:Count"].GetValue());
+            Assert.Equal("3", inspection.BindingPreview["ValueConsumer:Policy:Retries"].GetValue());
+        }
+
+        var active = await host.GetRequiredService<IShellRegistry>().ActivateAsync("shop");
+        Assert.Equal(expected, active.ServiceProvider.GetRequiredService<Observed>().Direct);
+    }
+
+    [Fact]
     public async Task LayeredSettings_RouteBeforeActivation_ThenPrepareEffectiveFeaturesOnly()
     {
         var config = Read("""
