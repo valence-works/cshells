@@ -31,9 +31,9 @@ public static class ShellConfigurationInspector
         var requested = settings.EnabledFeatures;
         var unknown = requested.Where(name => !descriptors.ContainsKey(name)).ToArray();
         var diagnostics = new List<ShellInspectionDiagnostic>();
-        var enabled = ResolveFeatures(requested, descriptors, catalogIsComplete, diagnostics);
+        var conditional = catalogIsComplete ? new HashSet<string>(Names) : unknown.ToHashSet(Names);
+        var enabled = ResolveFeatures(requested, descriptors, catalogIsComplete, conditional, diagnostics);
         var available = enabled.ToHashSet(Names);
-        var conditional = catalogIsComplete ? new HashSet<string>(Names) : requested.Except(available, Names).ToHashSet(Names);
 
         var entries = new Dictionary<string, InspectedSetting>(Names);
         foreach (var (path, scalar) in settings.ConfigurationData)
@@ -71,7 +71,8 @@ public static class ShellConfigurationInspector
     }
 
     private static List<string> ResolveFeatures(IReadOnlyList<string> requested,
-        IReadOnlyDictionary<string, ShellFeatureDescriptor> catalog, bool complete, List<ShellInspectionDiagnostic> diagnostics)
+        IReadOnlyDictionary<string, ShellFeatureDescriptor> catalog, bool complete, HashSet<string> conditional,
+        List<ShellInspectionDiagnostic> diagnostics)
     {
         // Resolve each known root independently so one broken dependency does not hide unrelated settings.
         var resolver = new FeatureDependencyResolver();
@@ -87,6 +88,9 @@ public static class ShellConfigurationInspector
             }
             catch (FeatureNotFoundException missing)
             {
+                // More metadata can fill a missing edge but cannot repair a known cycle.
+                if (!complete)
+                    conditional.Add(root);
                 diagnostics.Add(new("MissingDependency", missing.DependentFeatureName ?? root, missing.FeatureName, !complete));
             }
             catch (InvalidOperationException)

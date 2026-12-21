@@ -76,7 +76,10 @@ public class ShellConfigurationInspectorTests
     [Fact]
     public void MissingDependenciesAndCycles_DoNotMaskIndependentFeatures()
     {
-        var shell = new ShellBuilder("shop").WithFeatures("Orders", "Inventory", "Customers");
+        var shell = new ShellBuilder("shop")
+            .WithFeature("Orders", f => f.WithSetting("Limit", 2))
+            .WithFeature("Inventory", f => f.WithSetting("Limit", 3))
+            .WithFeature("Customers");
         ShellFeatureDescriptor[] features =
         [
             new("Orders") { Dependencies = ["Absent"] },
@@ -88,11 +91,14 @@ public class ShellConfigurationInspectorTests
 
         var partial = ShellConfigurationInspector.Inspect(shell, features);
         Assert.Contains(new("MissingDependency", "Orders", "Absent", true), partial.Diagnostics);
+        Assert.True(partial.BindingPreview["Orders:Limit"].IsConditional);
+        Assert.DoesNotContain("Inventory:Limit", partial.BindingPreview.Keys);
         var result = ShellConfigurationInspector.Inspect(shell, features, catalogIsComplete: true);
         Assert.Contains(new("MissingDependency", "Orders", "Absent", false), result.Diagnostics);
         Assert.Contains(new("DependencyCycle", "Inventory", null, false), result.Diagnostics);
         Assert.Equal(["Common", "Customers"], result.EnabledFeatures);
         Assert.Equal(["Common"], result.ImplicitFeatures);
+        Assert.Empty(result.BindingPreview);
     }
 
     [Fact]
@@ -120,6 +126,22 @@ public class ShellConfigurationInspectorTests
         Assert.Equal("west", result.Settings["Orders:Regions:0"].GetValue());
         Assert.Equal("$value:Region", result.Settings["Orders:Regions:1"].GetValue());
         Assert.Equal(["Orders:Regions:0"], result.GetConsumers("Region"));
+    }
+
+    [Fact]
+    public void ReloadDuringInspection_RefusesMixedHostSettings()
+    {
+        var host = new ConfigurationBuilder().Build();
+        IEnumerable<ShellFeatureDescriptor> ReadCatalog()
+        {
+            host.Reload();
+            yield return new("Orders");
+        }
+
+        var shell = new ShellBuilder("shop").WithFeature("Orders");
+        var error = Assert.Throws<InvalidOperationException>(() =>
+            ShellConfigurationInspector.Inspect(shell, ReadCatalog(), hostConfiguration: host));
+        Assert.Contains("Host configuration changed", error.Message);
     }
 
     [Fact]
