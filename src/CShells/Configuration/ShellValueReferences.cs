@@ -118,6 +118,23 @@ internal sealed class ShellValueReferences
         Snapshots.Add(generation, Prepared);
     }
 
+    internal string? FeatureOwner(string key) => featureOwners?.GetValueOrDefault(key);
+
+    // Both inspection and activation apply exactly one substitution to the winning scalar.
+    internal object? ResolveValue(object? value, out string? alias)
+    {
+        alias = null;
+        if (values is null || value is not string token)
+            return value;
+        if (token.StartsWith("$" + Prefix, StringComparison.Ordinal))
+            return token[1..];
+        if (!token.StartsWith(Prefix, StringComparison.Ordinal))
+            return token;
+
+        alias = token[Prefix.Length..];
+        return values.GetValueOrDefault(alias);
+    }
+
     private void Resolve(ShellSettings settings, HashSet<string>? effectiveFeatures, IDictionary<string, object>? alreadyComposed = null)
     {
         List<string>? errors = null;
@@ -125,7 +142,7 @@ internal sealed class ShellValueReferences
         {
             if (value is not string token)
                 continue;
-            var owner = featureOwners?.GetValueOrDefault(key);
+            var owner = FeatureOwner(key);
             if (owner is null)
             {
                 if (effectiveFeatures is not null || alreadyComposed?.ContainsKey(key) == true)
@@ -134,16 +151,11 @@ internal sealed class ShellValueReferences
             else if (effectiveFeatures?.Contains(owner) != true)
                 continue;
 
-            if (token.StartsWith("$" + Prefix, StringComparison.Ordinal))
-                settings.ConfigurationData[key] = token[1..];
-            else if (token.StartsWith(Prefix, StringComparison.Ordinal))
-            {
-                var alias = token[Prefix.Length..];
-                if (values!.TryGetValue(alias, out var replacement))
-                    settings.ConfigurationData[key] = replacement;
-                else
-                    (errors ??= []).Add($"  {key} → {alias}");
-            }
+            var replacement = ResolveValue(token, out var alias);
+            if (replacement is null)
+                (errors ??= []).Add($"  {key} → {alias}");
+            else if (!ReferenceEquals(token, replacement))
+                settings.ConfigurationData[key] = replacement;
         }
 
         if (errors is not null)

@@ -54,16 +54,25 @@ internal sealed class ConfiguredShellBlueprintProvider(
             if (!defaults.References.Enabled && !shell.References.Enabled)
                 return ShellSettingsMerger.Merge(defaults.Settings, shell.Settings);
 
-            defaults = defaults.References.Snapshot(defaults.Settings);
-            if (composed is null)
-                shell = shell.References.Snapshot(shell.Settings);
-
-            var merged = ShellSettingsMerger.Merge(defaults.Settings, shell.Settings);
-            var references = new ShellValueReferences();
-            references.Overlay(defaults.References, defaults.Settings.ConfigurationData.Keys);
-            references.Overlay(shell.References, shell.Settings.ConfigurationData.Keys);
-            return references.Compose(merged, composed?.ConfigurationData);
+            var merged = MergeLayers(defaults, shell, composed is not null);
+            return merged.References.Compose(merged.Settings, composed?.ConfigurationData);
         }
+    }
+
+    // Inspection needs the same winners and owners before either resolution stage replaces tokens.
+    internal static ShellBuilder MergeLayers(ShellBuilder defaults, ShellBuilder shell, bool alreadyComposed = false)
+    {
+        if (defaults.References.Enabled || shell.References.Enabled)
+        {
+            defaults = defaults.References.Snapshot(defaults.Settings);
+            if (!alreadyComposed)
+                shell = shell.References.Snapshot(shell.Settings);
+        }
+
+        var merged = new ShellBuilder(ShellSettingsMerger.Merge(defaults.Settings, shell.Settings));
+        merged.References.Overlay(defaults.References, defaults.Settings.ConfigurationData.Keys);
+        merged.References.Overlay(shell.References, shell.Settings.ConfigurationData.Keys);
+        return merged;
     }
 
     private static class ShellSettingsMerger
