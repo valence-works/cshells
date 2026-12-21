@@ -1,4 +1,6 @@
 using System.Reflection;
+using System.Runtime.CompilerServices;
+using System.Runtime.Loader;
 using Microsoft.Extensions.DependencyModel;
 
 namespace CShells.Features;
@@ -74,14 +76,7 @@ internal static class FeatureAssemblyResolver
         if (filter is not null)
             names.RemoveWhere(name => !filter(name));
 
-        var loadedAssemblies = new Dictionary<string, Assembly>(StringComparer.OrdinalIgnoreCase);
-        foreach (var assembly in AppDomain.CurrentDomain.GetAssemblies())
-        {
-            var assemblyName = assembly.GetName().Name;
-            if (!string.IsNullOrWhiteSpace(assemblyName))
-                loadedAssemblies[assemblyName] = assembly;
-        }
-
+        var loadedAssemblies = GetLoadedHostAssemblies();
         var result = new List<Assembly>();
         foreach (var name in names)
         {
@@ -96,7 +91,12 @@ internal static class FeatureAssemblyResolver
 
             try
             {
-                result.Add(Assembly.Load(name));
+                // Assembly.Load honors ambient contextual reflection, which may belong to a plugin.
+                var assembly = AssemblyLoadContext.CurrentContextualReflectionContext is { IsCollectible: true }
+                    ? AssemblyLoadContext.Default.LoadFromAssemblyName(name)
+                    : Assembly.Load(name);
+                if (!assembly.IsCollectible)
+                    result.Add(assembly);
             }
             catch
             {
@@ -105,6 +105,26 @@ internal static class FeatureAssemblyResolver
         }
 
         return result.AsReadOnly();
+    }
+
+    // GetAssemblies also returns collectible plugins. End the snapshot's lifetime before
+    // loading missing dependencies, which can run arbitrary assembly resolution callbacks.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static Dictionary<string, Assembly> GetLoadedHostAssemblies()
+    {
+        var loadedAssemblies = new Dictionary<string, Assembly>(StringComparer.OrdinalIgnoreCase);
+        foreach (var assembly in AppDomain.CurrentDomain.GetAssemblies())
+        {
+            // A reloadable copy must not replace a host dependency with the same name.
+            if (assembly.IsCollectible)
+                continue;
+
+            var assemblyName = assembly.GetName().Name;
+            if (!string.IsNullOrWhiteSpace(assemblyName))
+                loadedAssemblies[assemblyName] = assembly;
+        }
+
+        return loadedAssemblies;
     }
 
     private static string GetAssemblyIdentity(Assembly assembly) => assembly.FullName ?? assembly.GetName().Name ?? assembly.ManifestModule.ModuleVersionId.ToString();
