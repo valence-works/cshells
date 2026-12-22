@@ -50,7 +50,15 @@ services.AddTransient<IShellInitializer, SecondInitializer>();
 
 Both run in `LifecyclePhase.Default`, with `FirstInitializer` before `SecondInitializer`.
 
-`AddShellInitializer<TInitializer>()` registers `TInitializer` as transient unless you have already registered it yourself (an explicit `services.AddSingleton<TInitializer>()` is preserved, and the lifecycle then initializes that very instance), and resolves it from the shell service provider at activation time, so initializers may depend on shell-scoped services.
+## Lifetime and disposal
+
+`AddShellInitializer<T>()` and `AddShellTerminator<T>()` preserve an existing registration for `T`. Otherwise they register it as transient. Both helpers invoke the instance resolved from the shell's service provider.
+
+- A DI-created singleton stays alive across requests until its shell generation is disposed. During a normal reload, outstanding scopes keep the old generation alive while the replacement serves new requests.
+- Scoped and transient components are disposed with their respective initialization or termination scope.
+- If you supply an existing instance with `AddSingleton(instance)`, you retain responsibility for disposing it.
+
+For disposable components, resolving `IShellInitializer` or `IShellTerminator` returns a non-disposable forwarder. Resolve `T` directly when you need the concrete service. Direct registrations of the lifecycle interfaces keep their existing DI behavior.
 
 ## Provider/Base Feature Pairs
 

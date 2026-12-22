@@ -72,7 +72,8 @@ internal static class LifecycleOrderingPlanner
 
         for (var i = 0; i < components.Count; i++)
         {
-            var component = components[i];
+            // Order, invoke and report the concrete component behind a non-owning DI alias.
+            var component = components[i] is LifecycleAlias<TComponent> alias ? alias.Target : components[i];
             var type = component.GetType();
             var metadata = ResolveMetadata(shell, registrationIndex: i, type, pendingRegistrations, errorFactory);
             entries.Add(new Entry<TComponent>(
