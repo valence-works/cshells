@@ -6,6 +6,11 @@ namespace CShells.Lifecycle;
 /// <summary>
 /// Extension methods for registering shell lifecycle components.
 /// </summary>
+/// <remarks>
+/// The concrete registration controls lifetime and disposal. For disposable components the
+/// lifecycle interface resolves to a non-disposable forwarder. Resolve the concrete service
+/// type when you need the component itself.
+/// </remarks>
 public static class ServiceCollectionLifecycleExtensions
 {
     /// <summary>
@@ -71,8 +76,8 @@ public static class ServiceCollectionLifecycleExtensions
     /// <typeparamref name="TInitializer"/> is registered as transient only if it is not
     /// already registered, so an explicit lifetime chosen by the consumer — for example
     /// <c>services.AddSingleton&lt;MyInitializer&gt;()</c> — is preserved, and the lifecycle
-    /// then initializes that same instance. It is exposed as <see cref="IShellInitializer"/>
-    /// without replacing any existing descriptors.
+    /// then initializes that same instance. For a disposable initializer, the
+    /// <see cref="IShellInitializer"/> registration forwards calls without taking ownership.
     /// <code>
     /// services.AddShellInitializer&lt;ApplyMigrationsInitializer&gt;(LifecyclePhase.Prepare, order: 100);
     /// services.AddShellInitializer&lt;StartSchedulerInitializer&gt;(LifecyclePhase.Start, order: 100);
@@ -130,9 +135,13 @@ public static class ServiceCollectionLifecycleExtensions
     {
         Guard.Against.Null(services);
 
-        var registrationIndex = services.Count(d => d.ServiceType == typeof(IShellInitializer));
+        var registrationIndex = services.Count(d => !d.IsKeyedService && d.ServiceType == typeof(IShellInitializer));
         services.TryAddTransient<TInitializer>();
-        services.AddTransient<IShellInitializer>(sp => sp.GetRequiredService<TInitializer>());
+        services.AddTransient<IShellInitializer>(static sp =>
+        {
+            var target = sp.GetRequiredService<TInitializer>();
+            return target is IDisposable or IAsyncDisposable ? new InitializerAlias(target) : target;
+        });
         services.AddSingleton(new ShellInitializerRegistration(
             typeof(TInitializer),
             phase,
@@ -212,8 +221,8 @@ public static class ServiceCollectionLifecycleExtensions
     /// <typeparamref name="TTerminator"/>. <typeparamref name="TTerminator"/> is registered as
     /// transient only if it is not already registered, so an explicit lifetime chosen by the
     /// consumer — for example <c>services.AddSingleton&lt;MyTerminator&gt;()</c> — is preserved,
-    /// and the lifecycle then terminates that same instance. It is exposed as
-    /// <see cref="IShellTerminator"/> without replacing any existing descriptors.
+    /// and the lifecycle then terminates that same instance. For a disposable terminator, the
+    /// <see cref="IShellTerminator"/> registration forwards calls without taking ownership.
     /// <code>
     /// services.AddShellInitializer&lt;StartSchedulerInitializer&gt;(LifecyclePhase.Start, order: 100);
     /// services.AddShellTerminator&lt;StopSchedulerTerminator&gt;(LifecyclePhase.Start, order: 100);
@@ -271,9 +280,13 @@ public static class ServiceCollectionLifecycleExtensions
     {
         Guard.Against.Null(services);
 
-        var registrationIndex = services.Count(d => d.ServiceType == typeof(IShellTerminator));
+        var registrationIndex = services.Count(d => !d.IsKeyedService && d.ServiceType == typeof(IShellTerminator));
         services.TryAddTransient<TTerminator>();
-        services.AddTransient<IShellTerminator>(sp => sp.GetRequiredService<TTerminator>());
+        services.AddTransient<IShellTerminator>(static sp =>
+        {
+            var target = sp.GetRequiredService<TTerminator>();
+            return target is IDisposable or IAsyncDisposable ? new TerminatorAlias(target) : target;
+        });
         services.AddSingleton(new ShellTerminatorRegistration(
             typeof(TTerminator),
             phase,
@@ -284,4 +297,25 @@ public static class ServiceCollectionLifecycleExtensions
 
         return services;
     }
+
+    private sealed class InitializerAlias(IShellInitializer target)
+        : LifecycleAlias<IShellInitializer>(target), IShellInitializer
+    {
+        public Task InitializeAsync(CancellationToken cancellationToken = default) =>
+            Target.InitializeAsync(cancellationToken);
+    }
+
+    private sealed class TerminatorAlias(IShellTerminator target)
+        : LifecycleAlias<IShellTerminator>(target), IShellTerminator
+    {
+        public Task TerminateAsync(CancellationToken cancellationToken = default) =>
+            Target.TerminateAsync(cancellationToken);
+    }
+}
+
+// Microsoft DI tracks each disposable factory result in the scope that resolved it.
+// Returning the target directly would give that scope a second claim on its disposal.
+internal abstract class LifecycleAlias<T>(T target)
+{
+    public T Target { get; } = target;
 }

@@ -7,7 +7,7 @@ namespace CShells.Lifecycle;
 /// <param name="Phase">Semantic lifecycle phase.</param>
 /// <param name="Order">Numeric order within <paramref name="Phase"/>.</param>
 /// <param name="RegistrationIndex">
-/// Zero-based ordinal of the associated <see cref="IShellInitializer"/> service descriptor, or
+/// Zero-based ordinal among unkeyed <see cref="IShellInitializer"/> service descriptors, or
 /// <c>-1</c> when the metadata should be matched by initializer type.
 /// </param>
 /// <param name="IsExplicit">Whether this metadata came from an explicitly ordered lifecycle API.</param>
