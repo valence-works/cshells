@@ -60,6 +60,8 @@ Both run in `LifecyclePhase.Default`, with `FirstInitializer` before `SecondInit
 
 For disposable components, resolving `IShellInitializer` or `IShellTerminator` returns a non-disposable forwarder. Resolve `T` directly when you need the concrete service. Direct registrations of the lifecycle interfaces keep their existing DI behavior.
 
+When upgrading to 0.0.36, update the host's `CShells` package along with `CShells.Abstractions`. An older runtime can report the forwarder name in drain results. The 0.0.36 runtime reports the underlying terminator type.
+
 ## Provider/Base Feature Pairs
 
 Provider features should keep depending on the base feature for service configuration, then use lifecycle phases to run provider preparation before base startup.

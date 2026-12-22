@@ -14,6 +14,10 @@ public class ShellLifecycleDisposalTests
     {
         await using var host = BuildHost(services =>
         {
+            // Keyed registrations are absent from the lifecycle sequence. A factory returning
+            // a subtype also prevents the planner from recovering a bad index by type.
+            services.AddKeyedTransient<IShellInitializer, SyncResource>("other");
+            services.AddKeyedTransient<IShellTerminator, SyncResource>("other");
             services.AddSingleton<Resource>(_ => asyncDisposal ? new AsyncResource() : new SyncResource());
             services.AddShellInitializer<Resource>(LifecyclePhase.Prepare, 0);
             services.AddShellTerminator<Resource>(LifecyclePhase.Prepare, 0);

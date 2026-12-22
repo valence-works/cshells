@@ -135,7 +135,7 @@ public static class ServiceCollectionLifecycleExtensions
     {
         Guard.Against.Null(services);
 
-        var registrationIndex = services.Count(d => d.ServiceType == typeof(IShellInitializer));
+        var registrationIndex = services.Count(d => !d.IsKeyedService && d.ServiceType == typeof(IShellInitializer));
         services.TryAddTransient<TInitializer>();
         services.AddTransient<IShellInitializer>(static sp =>
         {
@@ -280,7 +280,7 @@ public static class ServiceCollectionLifecycleExtensions
     {
         Guard.Against.Null(services);
 
-        var registrationIndex = services.Count(d => d.ServiceType == typeof(IShellTerminator));
+        var registrationIndex = services.Count(d => !d.IsKeyedService && d.ServiceType == typeof(IShellTerminator));
         services.TryAddTransient<TTerminator>();
         services.AddTransient<IShellTerminator>(static sp =>
         {
