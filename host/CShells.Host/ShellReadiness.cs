@@ -8,8 +8,8 @@ namespace CShells.Host;
 internal sealed class ShellReadiness(IServiceScopeFactory scopes, IConfiguration configuration,
     IHostApplicationLifetime lifetime, ILogger<ShellReadiness> logger) : BackgroundService
 {
-    private volatile bool ready;
-    public bool Ready => ready;
+    private long readyUntil;
+    public bool Ready => Environment.TickCount64 < Volatile.Read(ref readyUntil);
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -19,10 +19,8 @@ internal sealed class ShellReadiness(IServiceScopeFactory scopes, IConfiguration
         using var timer = new PeriodicTimer(TimeSpan.FromSeconds(2));
         do
         {
-            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
-            timeout.CancelAfter(TimeSpan.FromSeconds(10));
-            using var expired = timeout.Token.Register(() => ready = false);
-            await CheckAsync(timeout.Token);
+            // Let slow initialization finish. Only the last positive result expires.
+            await CheckAsync(stoppingToken);
         } while (await timer.WaitForNextTickAsync(stoppingToken));
     }
 
@@ -47,11 +45,11 @@ internal sealed class ShellReadiness(IServiceScopeFactory scopes, IConfiguration
                     throw new InvalidOperationException($"Shell '{name}' has unavailable features: {string.Join(", ", missing)}.");
                 await registry.GetOrActivateAsync(name, cancellationToken);
             }
-            ready = !cancellationToken.IsCancellationRequested;
+            Volatile.Write(ref readyUntil, Environment.TickCount64 + 10_000);
         }
         catch (Exception error)
         {
-            ready = false;
+            Volatile.Write(ref readyUntil, 0);
             if (!cancellationToken.IsCancellationRequested)
                 logger.LogError(error, "A configured shell could not be activated");
         }

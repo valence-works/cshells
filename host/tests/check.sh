@@ -89,7 +89,8 @@ verify() {
 
 verify
 # Kubernetes probes the HTTP endpoint without running Docker HEALTHCHECK.
-container=$(docker run --network none --no-healthcheck -d "$tag")
+# Slow application setup must outlive the readiness result's freshness interval.
+container=$(docker run --network none --no-healthcheck -e TEST_SLOW_SHELL=1 -d "$tag")
 for _ in {1..30}; do
     if docker exec "$container" bash -ec '
         exec 3<>/dev/tcp/127.0.0.1/8080
