@@ -648,3 +648,7 @@ See the [Workbench README](samples/CShells.Workbench/README.md) for detailed fea
 ## License
 
 MIT License - see [LICENSE](LICENSE) for details.
+
+## Stock container image
+
+See [CShells Host](host/README.md) for the official ASP.NET Core image, offline profiles and optional startup packages.

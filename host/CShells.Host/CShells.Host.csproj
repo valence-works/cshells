@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <PropertyGroup>
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="CShells.AspNetCore" />
+    <PackageReference Include="CShells.Nuplane" />
+    <PackageReference Include="Nuplane" />
+    <PackageReference Include="Nuplane.Loading" />
+  </ItemGroup>
+</Project>
