@@ -15,7 +15,7 @@ concurrency:
 
 env:
   STOCK_HOST_IMAGE: ghcr.io/valence-works/cshells-host
-  VERSION: '0.0.36'
+  HOST_VERSION: '0.0.36'
 
 jobs:
   verify:
@@ -32,6 +32,7 @@ jobs:
         with:
           dotnet-version: '10.0.x'
       - run: docker buildx create --driver docker-container --use --name stock-host-test
+      - run: sudo apt-get update -qq && sudo apt-get install -y skopeo
       - run: bash host/tests/check.sh
 
   build-stock-host:
@@ -65,7 +66,7 @@ jobs:
           docker buildx create --driver docker-container --use --name stock-host
           docker buildx build --platform "linux/$ARCH" --file host/CShells.Host/Dockerfile \
             --pull --provenance=false --progress=plain \
-            --label "org.opencontainers.image.version=$VERSION" \
+            --label "org.opencontainers.image.version=$HOST_VERSION" \
             --label "org.opencontainers.image.revision=$GITHUB_SHA" \
             --output "type=image,name=$STOCK_HOST_IMAGE,push-by-digest=true,name-canonical=true,push=true" \
             --metadata-file "$RUNNER_TEMP/host-image.json" host
@@ -100,10 +101,10 @@ jobs:
           printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
           unset GHCR_TOKEN
 
-          ref="$STOCK_HOST_IMAGE:$VERSION"
+          ref="$STOCK_HOST_IMAGE:$HOST_VERSION"
           if docker buildx imagetools inspect --raw "$ref" > "$RUNNER_TEMP/host-index.json" 2> "$RUNNER_TEMP/host-inspect.log"; then
             # A release retry can reuse an index already published for this commit.
-            if jq -e --arg version "$VERSION" --arg revision "$GITHUB_SHA" '
+            if jq -e --arg version "$HOST_VERSION" --arg revision "$GITHUB_SHA" '
               .annotations["org.opencontainers.image.version"] == $version and
               .annotations["org.opencontainers.image.revision"] == $revision and
               ([.manifests[].platform | "\(.os)/\(.architecture)"] | sort) == ["linux/amd64", "linux/arm64"]
@@ -123,7 +124,7 @@ jobs:
           arm64="$(grep -Ex 'sha256:[a-f0-9]{64}' digests/arm64)"
           docker buildx imagetools create --tag "$ref" \
             --annotation "index:org.opencontainers.image.description=CShells ASP.NET Core host" \
-            --annotation "index:org.opencontainers.image.version=$VERSION" \
+            --annotation "index:org.opencontainers.image.version=$HOST_VERSION" \
             --annotation "index:org.opencontainers.image.revision=$GITHUB_SHA" \
             "$STOCK_HOST_IMAGE@$amd64" "$STOCK_HOST_IMAGE@$arm64"
           docker buildx imagetools inspect "$ref"

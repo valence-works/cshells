@@ -15,7 +15,7 @@ docker buildx build --platform "$platform" --provenance=false -f CShells.Host/Do
     --output "type=oci,dest=$proof/base,tar=false" .
 dotnet tool install ValenceWorks.Rivetline.Cli --version 1.3.0 --tool-path "$proof/cli" --configfile NuGet.Config
 dotnet restore tests/Hello --locked-mode --configfile NuGet.Config
-dotnet pack tests/Hello --no-restore -c Release -o "$proof/feed"
+dotnet pack tests/Hello --no-restore -p:PackageVersion=1.0.0 -c Release -o "$proof/feed"
 mkdir "$proof/context"
 cat > "$proof/context/shells.json" <<'JSON'
 {"CShells":{"Shells":{"default":{"Values":{"Route":"demo"},"Configuration":{"WebRouting":{"Path":"$value:Route"}},"Features":{"Hello":true}}}}}
