@@ -3,10 +3,10 @@
     <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
   </PropertyGroup>
   <ItemGroup>
-    <PackageReference Include="CShells.AspNetCore" Version="0.0.36" />
-    <PackageReference Include="CShells.Nuplane" Version="0.0.36" />
-    <PackageReference Include="Nuplane" Version="0.0.15" />
-    <PackageReference Include="Nuplane.Loading" Version="0.0.15" />
-    <PackageReference Include="Nuplane.Sources.Directory" Version="0.0.15" />
+    <PackageReference Include="CShells.AspNetCore" />
+    <PackageReference Include="CShells.Nuplane" />
+    <PackageReference Include="Nuplane" />
+    <PackageReference Include="Nuplane.Loading" />
+    <PackageReference Include="Nuplane.Sources.Directory" />
   </ItemGroup>
 </Project>

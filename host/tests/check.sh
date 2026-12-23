@@ -6,8 +6,11 @@ proof=$(mktemp -d "$PWD/.artifacts/stock-host.XXXXXXXX")
 tag="cshells-regression:${proof##*.}"
 platform=$(docker version --format '{{.Server.Os}}/{{.Server.Arch}}')
 container=
+server=
+network=
 cleanup() {
     if [[ -n "$container" ]]; then docker rm -f "$container" >/dev/null; fi
+    if [[ -n "$server" ]]; then docker rm -f "$server" >/dev/null; fi
     docker image rm "$tag" >/dev/null 2>&1 || true
 }
 trap cleanup EXIT
@@ -43,7 +46,7 @@ jq -e '.targets[0].nuGetLock.dependencies["net10.0"] |
        .["CShells.AspNetCore.Abstractions"].type == "Transitive"' image/distribution.lock.json >/dev/null
 
 verify() {
-    container=$(docker run --network none --pull never -d "$@" "$tag")
+    container=$(docker run --network "${network:-none}" --pull never -d "$@" "$tag")
     for _ in {1..60}; do
         state=$(docker inspect -f '{{if .State.Running}}{{.State.Health.Status}}{{else}}exited{{end}}' "$container")
         [[ "$state" == starting ]] || break
@@ -59,7 +62,16 @@ verify() {
            (.key + "." + .value.resolved + ".nupkg" | ascii_downcase)' \
         image/distribution.lock.json | sort > expected.txt
     docker exec "$container" ls -1 /app/profile/packages | sort > actual.txt
-    diff -u expected.txt actual.txt
+    if [[ -n "$network" ]]; then
+        docker cp "$container:/app/.nuplane/startup.lock.json" combined.json
+        jq -e --slurpfile baked profile/nuplane.lock.json '
+            (.packages | map(select(.feed == "baked")) | sort_by(.id)) ==
+            ($baked[0].packages | sort_by(.id)) and
+            (.packages | map(select(.feed != "baked")) | map(.id | ascii_downcase)) == ["cshells.host.tests.hello"]
+        ' combined.json
+    else
+        diff -u expected.txt actual.txt
+    fi
     docker exec "$container" bash -ec '
         exec 3<>/dev/tcp/127.0.0.1/8080
         printf "GET /demo/hello HTTP/1.0\\r\\nHost: localhost\\r\\n\\r\\n" >&3
@@ -97,3 +109,32 @@ reject 'cannot change a baked package'
 jq '.feeds[0].serviceIndex="http://example.invalid/index.json"' startup.json >invalid.json
 mv invalid.json startup.json
 reject 'Use unique HTTPS feeds'
+
+# Move only the extension to an isolated HTTPS feed. The same route now depends
+# on startup restore and all original transitive pins must remain unchanged.
+container=$(docker create "$tag")
+docker cp "$container:/app/profile" profile
+docker rm "$container" >/dev/null
+container=
+id=cshells.host.tests.hello
+mkdir -p "https/flat/$id/1.0.0"
+mv "profile/packages/$id.1.0.0.nupkg" "https/flat/$id/1.0.0/"
+for file in profile/profile-desired.json profile/nuplane.lock.json; do
+    jq --arg id "$id" '.packages |= map(select((.id|ascii_downcase) != $id))' "$file" >updated.json
+    mv updated.json "$file"
+done
+jq '.feeds[0].serviceIndex="https://localhost:8443/index.json" | .packages[0].version="1.0.0"' startup.json >profile/startup.json
+echo '{"version":"3.0.0","resources":[{"@id":"https://localhost:8443/flat/","@type":"PackageBaseAddress/3.0.0"}]}' >https/index.json
+echo '{"versions":["1.0.0"]}' >"https/flat/$id/index.json"
+openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=localhost -addext subjectAltName=DNS:localhost \
+    -keyout key.pem -out ca.pem 2>/dev/null
+server=$(docker run -d --network none -v "$PWD/https:/feed:ro" \
+    -v "$PWD/key.pem:/key.pem:ro" -v "$PWD/ca.pem:/ca.pem:ro" -w /feed python:3.13-alpine@sha256:2dafa4c95926379dcc636436837cce19e084c7c42cf65f141e011529febca06e python -c '
+import http.server, ssl
+server = http.server.ThreadingHTTPServer(("", 8443), http.server.SimpleHTTPRequestHandler)
+context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+context.load_cert_chain("/ca.pem", "/key.pem")
+server.socket = context.wrap_socket(server.socket, server_side=True)
+server.serve_forever()')
+network="container:$server"
+verify -v "$PWD/profile:/app/profile:ro" -v "$PWD/ca.pem:/ca.pem:ro" -e SSL_CERT_FILE=/ca.pem

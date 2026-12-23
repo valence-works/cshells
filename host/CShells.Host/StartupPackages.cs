@@ -10,7 +10,7 @@ namespace CShells.Host;
 
 internal static class StartupPackages
 {
-    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
+    private static readonly JsonSerializerOptions json = new(JsonSerializerDefaults.Web);
 
     internal static async Task<ConfigurationManager> ConfigureAsync(string contentRoot, string profile)
     {
@@ -32,7 +32,7 @@ internal static class StartupPackages
                 package.Id,
                 package.Version,
                 sourceHint = SourceName(package.SourceId)
-            }, Json));
+            }, json));
         WriteAtomically(manifestPath, manifest);
 
         var settings = new Dictionary<string, string?>
@@ -148,7 +148,7 @@ internal static class StartupPackages
     private static string SourceName(Guid id) => $"runtime-{id:N}";
 
     private static async Task<T> ReadAsync<T>(string path) =>
-        JsonSerializer.Deserialize<T>(await File.ReadAllTextAsync(path), Json)
+        JsonSerializer.Deserialize<T>(await File.ReadAllTextAsync(path), json)
         ?? throw new InvalidOperationException("The startup profile could not be read.");
 
     private static void WriteAtomically<T>(string path, T value)
@@ -156,7 +156,7 @@ internal static class StartupPackages
         var temporary = path + "." + Guid.NewGuid().ToString("N");
         try
         {
-            File.WriteAllText(temporary, JsonSerializer.Serialize(value, Json));
+            File.WriteAllText(temporary, JsonSerializer.Serialize(value, json));
             File.Move(temporary, path, overwrite: true);
         }
         finally

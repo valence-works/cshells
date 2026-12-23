@@ -6,6 +6,6 @@
   </PropertyGroup>
   <ItemGroup>
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
-    <PackageReference Include="CShells.AspNetCore.Abstractions" Version="0.0.36" />
+    <PackageReference Include="CShells.AspNetCore.Abstractions" />
   </ItemGroup>
 </Project>

@@ -35,6 +35,6 @@ Omit `credentialVariable` for a public feed. Supply private credentials through 
 
 ## Verify and publish
 
-Run `bash host/tests/check.sh` with Docker Buildx, .NET 10 and jq. The test uses a complete feature dependency graph and checks an offline route, duplicate operator settings and rejected startup policies. The Stock host workflow runs on both architectures. Dispatch it from main to publish a new immutable version. The CShells repository needs Actions write access to the existing GHCR package. Update the workflow version and the package references and locks together for a runtime upgrade.
+Run `bash host/tests/check.sh` with Docker Buildx, .NET 10 and jq. The test uses a complete feature dependency graph and checks an offline route, duplicate operator settings and both rejected and successful startup policies through an isolated HTTPS feed. The Stock host workflow runs on both architectures. Dispatch it from main to publish a new immutable version. The CShells repository needs Actions write access to the existing GHCR package. Update the workflow version and the package references and locks together for a runtime upgrade.
 
 The host and startup package code derive from [Nuplane Image Builder](https://github.com/valence-works/nuplane-image-builder/tree/db86fadd92aea38d9d0711acade0e4205cb73fc2) and [Rivetline](https://github.com/valence-works/rivetline/tree/76e8859). See the [MIT notice](LICENSE).

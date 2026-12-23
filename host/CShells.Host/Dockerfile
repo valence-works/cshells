@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
 WORKDIR /src
-COPY Directory.Build.props NuGet.Config ./
+COPY Directory.Build.props Directory.Packages.props NuGet.Config ./
 COPY CShells.Host/*.cs CShells.Host/*.csproj CShells.Host/packages.lock.json CShells.Host/
 RUN dotnet restore CShells.Host --locked-mode \
     && dotnet publish CShells.Host --no-restore -c Release -o /out
