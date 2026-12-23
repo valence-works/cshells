@@ -130,6 +130,12 @@ jq '.feeds[0].serviceIndex="http://example.invalid/index.json"' startup.json >in
 mv invalid.json startup.json
 reject 'Use unique HTTPS feeds'
 
+jq '.feeds[0].serviceIndex="https://localhost:8443/index.json" |
+    .feeds[0].credentialVariable="TEST_STARTUP_FEED" |
+    .packages[0].id="Test.Addition"' startup.json >missing.json
+mv missing.json startup.json
+reject 'Supply the deployment credential variable TEST_STARTUP_FEED'
+
 # Move only the extension to an isolated HTTPS feed. The same route now depends
 # on startup restore and all original transitive pins must remain unchanged.
 container=$(docker create "$tag")
@@ -143,18 +149,26 @@ for file in profile/profile-desired.json profile/nuplane.lock.json; do
     jq --arg id "$id" '.packages |= map(select((.id|ascii_downcase) != $id))' "$file" >updated.json
     mv updated.json "$file"
 done
-jq '.feeds[0].serviceIndex="https://localhost:8443/index.json" | .packages[0].version="1.0.0"' startup.json >profile/startup.json
+jq '.packages[0].version="1.0.0" | .packages[0].id="CShells.Host.Tests.Hello"' startup.json >profile/startup.json
 echo '{"version":"3.0.0","resources":[{"@id":"https://localhost:8443/flat/","@type":"PackageBaseAddress/3.0.0"}]}' >https/index.json
 echo '{"versions":["1.0.0"]}' >"https/flat/$id/index.json"
 openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=localhost -addext subjectAltName=DNS:localhost \
     -keyout key.pem -out ca.pem 2>/dev/null
 server=$(docker run -d --network none -v "$PWD/https:/feed:ro" \
     -v "$PWD/key.pem:/key.pem:ro" -v "$PWD/ca.pem:/ca.pem:ro" -w /feed python:3.13-alpine@sha256:2dafa4c95926379dcc636436837cce19e084c7c42cf65f141e011529febca06e python -c '
-import http.server, ssl
-server = http.server.ThreadingHTTPServer(("", 8443), http.server.SimpleHTTPRequestHandler)
+import base64, http.server, ssl
+class Handler(http.server.SimpleHTTPRequestHandler):
+    def do_GET(self):
+        if self.headers.get("Authorization") != "Basic " + base64.b64encode(b"fixture:sample").decode():
+            self.send_response(401)
+            self.send_header("WWW-Authenticate", "Basic realm=fixture")
+            self.end_headers()
+            return
+        super().do_GET()
+server = http.server.ThreadingHTTPServer(("", 8443), Handler)
 context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
 context.load_cert_chain("/ca.pem", "/key.pem")
 server.socket = context.wrap_socket(server.socket, server_side=True)
 server.serve_forever()')
 network="container:$server"
-verify -v "$PWD/profile:/app/profile:ro" -v "$PWD/ca.pem:/ca.pem:ro" -e SSL_CERT_FILE=/ca.pem
+verify -v "$PWD/profile:/app/profile:ro" -v "$PWD/ca.pem:/ca.pem:ro" -e SSL_CERT_FILE=/ca.pem -e TEST_STARTUP_FEED=fixture:sample
