@@ -14,8 +14,13 @@ cleanup() {
     docker image rm "$tag" >/dev/null 2>&1 || true
 }
 trap cleanup EXIT
-docker buildx build --platform "$platform" --provenance=false -f CShells.Host/Dockerfile \
-    --output "type=oci,dest=$proof/base,tar=false" .
+if [[ -n "${STOCK_HOST_DIGEST:-}" ]]; then
+    skopeo copy --preserve-digests "docker://$STOCK_HOST_IMAGE@$STOCK_HOST_DIGEST" "oci:$proof/base:stock"
+    jq -e --arg digest "$STOCK_HOST_DIGEST" '.manifests | length == 1 and .[0].digest == $digest' "$proof/base/index.json" >/dev/null
+else
+    docker buildx build --platform "$platform" --provenance=false -f CShells.Host/Dockerfile \
+        --output "type=oci,dest=$proof/base,tar=false" .
+fi
 dotnet tool install ValenceWorks.Rivetline.Cli --version 1.3.0 --tool-path "$proof/cli" --configfile NuGet.Config
 dotnet restore tests/Hello --locked-mode --configfile NuGet.Config
 dotnet pack tests/Hello --no-restore -p:PackageVersion=1.0.0 -c Release -o "$proof/feed"

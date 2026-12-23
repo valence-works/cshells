@@ -19,6 +19,7 @@ env:
 
 jobs:
   verify:
+    if: github.event_name == 'pull_request'
     strategy:
       matrix:
         runner: [ubuntu-24.04, ubuntu-24.04-arm]
@@ -37,7 +38,6 @@ jobs:
 
   build-stock-host:
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
-    needs: verify
     permissions:
       contents: read
       packages: write
@@ -55,7 +55,11 @@ jobs:
           ref: ${{ github.sha }}
           persist-credentials: false
 
-      - name: Build and push the stock host by digest
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.x'
+      - run: sudo apt-get update -qq && sudo apt-get install -y skopeo
+      - name: Build, push and verify the stock host by digest
         env:
           ARCH: ${{ matrix.arch }}
           GHCR_TOKEN: ${{ github.token }}
@@ -68,11 +72,14 @@ jobs:
             --pull --provenance=false --progress=plain \
             --label "org.opencontainers.image.version=$HOST_VERSION" \
             --label "org.opencontainers.image.revision=$GITHUB_SHA" \
-            --output "type=image,name=$STOCK_HOST_IMAGE,push-by-digest=true,name-canonical=true,push=true" \
+            --output "type=image,name=$STOCK_HOST_IMAGE,oci-mediatypes=true,push-by-digest=true,name-canonical=true,push=true" \
             --metadata-file "$RUNNER_TEMP/host-image.json" host
           mkdir -p "$RUNNER_TEMP/host-digests"
           jq -er '."containerimage.digest" | select(test("^sha256:[a-f0-9]{64}$"))' \
             "$RUNNER_TEMP/host-image.json" > "$RUNNER_TEMP/host-digests/$ARCH"
+          export STOCK_HOST_DIGEST
+          STOCK_HOST_DIGEST="$(cat "$RUNNER_TEMP/host-digests/$ARCH")"
+          bash host/tests/check.sh
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -101,12 +108,15 @@ jobs:
           printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
           unset GHCR_TOKEN
 
+          amd64="$(grep -Ex 'sha256:[a-f0-9]{64}' digests/amd64)"
+          arm64="$(grep -Ex 'sha256:[a-f0-9]{64}' digests/arm64)"
           ref="$STOCK_HOST_IMAGE:$HOST_VERSION"
           if docker buildx imagetools inspect --raw "$ref" > "$RUNNER_TEMP/host-index.json" 2> "$RUNNER_TEMP/host-inspect.log"; then
-            # A release retry can reuse an index already published for this commit.
-            if jq -e --arg version "$HOST_VERSION" --arg revision "$GITHUB_SHA" '
+            # A release retry can reuse an index already published for the exact verified manifests.
+            if jq -e --arg amd64 "$amd64" --arg arm64 "$arm64" --arg version "$HOST_VERSION" --arg revision "$GITHUB_SHA" '
               .annotations["org.opencontainers.image.version"] == $version and
               .annotations["org.opencontainers.image.revision"] == $revision and
+              (.manifests | sort_by(.platform.architecture) | map(.digest)) == [$amd64, $arm64] and
               ([.manifests[].platform | "\(.os)/\(.architecture)"] | sort) == ["linux/amd64", "linux/arm64"]
             ' "$RUNNER_TEMP/host-index.json" > /dev/null; then
               echo "The stock host release is already published at $ref."
@@ -120,8 +130,6 @@ jobs:
             exit 1
           fi
 
-          amd64="$(grep -Ex 'sha256:[a-f0-9]{64}' digests/amd64)"
-          arm64="$(grep -Ex 'sha256:[a-f0-9]{64}' digests/arm64)"
           docker buildx imagetools create --tag "$ref" \
             --annotation "index:org.opencontainers.image.description=CShells ASP.NET Core host" \
             --annotation "index:org.opencontainers.image.version=$HOST_VERSION" \

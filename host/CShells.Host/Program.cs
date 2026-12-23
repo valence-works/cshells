@@ -31,6 +31,12 @@ var manifest = Path.Combine(profile, "profile-desired.json");
 builder.Configuration.AddJsonFile(Path.Combine(profile, "shells.json"), optional: true)
     .AddEnvironmentVariables().AddCommandLine(args);
 var allowStartup = File.Exists(Path.Combine(profile, "startup.json"));
+// Keep the preflight manifest and strict lock under one launch's ownership for
+// the entire runtime. A second replica needs its own writable store.
+using var startupLease = allowStartup
+    ? new FileStream(Path.Combine(Directory.CreateDirectory(Path.Combine(builder.Environment.ContentRootPath, ".nuplane")).FullName,
+        "startup.lease"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None)
+    : null;
 using var packages = allowStartup
     ? await StartupPackages.ConfigureAsync(builder.Environment.ContentRootPath, profile)
     : new ConfigurationManager();
@@ -78,7 +84,7 @@ builder.Services.Configure<LoadingOptions>(loading =>
         var major = assembly.Version!.Major;
         if (!loading.SharedAssemblies.Any(entry =>
                 string.Equals(entry.Name, assembly.Name, StringComparison.OrdinalIgnoreCase) &&
-                string.Equals(entry.PublicKeyToken, token, StringComparison.OrdinalIgnoreCase) &&
+                string.Equals(entry.PublicKeyToken ?? "", token, StringComparison.OrdinalIgnoreCase) &&
                 entry.MajorVersion == major))
             loading.SharedAssemblies.Add(new(assembly.Name!, token, major));
     }
@@ -94,9 +100,14 @@ builder.Services.AddCShellsAspNetCore(shells => shells
 
 var app = builder.Build();
 app.MapGet("/health/live", () => Results.Ok(new { status = "live" }));
-app.MapGet("/health/ready", async (IShellRegistry registry, IRuntimeFeatureCatalog catalog,
+var ready = false;
+app.MapGet("/health/ready", async (HttpContext context, IShellRegistry registry, IRuntimeFeatureCatalog catalog,
     CancellationToken cancellationToken) =>
 {
+    // Only the container probe may trigger instance-wide activation. Other
+    // callers see its last result without learning the shell inventory.
+    if (context.Connection.RemoteIpAddress is not { } address || !System.Net.IPAddress.IsLoopback(address))
+        return Volatile.Read(ref ready) ? Results.Ok(new { status = "ready" }) : Results.StatusCode(503);
     var names = app.Configuration.GetSection("CShells:Shells").GetChildren().Select(shell => shell.Key).ToArray();
     try
     {
@@ -113,10 +124,12 @@ app.MapGet("/health/ready", async (IShellRegistry registry, IRuntimeFeatureCatal
                 throw new InvalidOperationException($"Shell '{name}' has unavailable features: {string.Join(", ", missing)}.");
             await registry.GetOrActivateAsync(name, cancellationToken);
         }
-        return Results.Ok(new { status = "ready", shells = names });
+        Volatile.Write(ref ready, true);
+        return Results.Ok(new { status = "ready" });
     }
     catch (Exception error) when (!cancellationToken.IsCancellationRequested)
     {
+        Volatile.Write(ref ready, false);
         app.Logger.LogError(error, "A configured shell could not be activated");
         return Results.Json(new { status = "not-ready" }, statusCode: 503);
     }
