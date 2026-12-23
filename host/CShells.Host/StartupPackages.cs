@@ -4,7 +4,6 @@ using System.Text.Json.Nodes;
 using NuGet.Versioning;
 using Nuplane;
 using Nuplane.Abstractions;
-using Nuplane.Sources.Directory.Configuration;
 
 namespace CShells.Host;
 
@@ -37,12 +36,13 @@ internal static class StartupPackages
 
         var settings = new Dictionary<string, string?>
         {
+            ["Nuplane:Setup:Feeds:baked:Trust"] = "Trusted",
             ["Nuplane:Setup:Feeds:baked:DirectoryPath"] = Path.Combine(profile, "packages"),
             ["Nuplane:Setup:Feeds:baked:Directory:Role"] = "Cache",
             ["Nuplane:Setup:Feeds:baked:Directory:Watch"] = "false",
             ["Nuplane:FeedResolution:OfflineMode"] = "false",
-            ["Nuplane:Convergence:Manifest:Enabled"] = "true",
-            ["Nuplane:Convergence:Manifest:Path"] = manifestPath,
+            ["Nuplane:DesiredState:Manifest:Enabled"] = "true",
+            ["Nuplane:DesiredState:Manifest:Path"] = manifestPath,
             ["Nuplane:LockFile:Mode"] = "Enforce",
             ["Nuplane:LockFile:Path"] = bakedPath,
             ["Nuplane:LockFile:FailOnHashMismatch"] = "true",
@@ -54,6 +54,7 @@ internal static class StartupPackages
         foreach (var feed in policy.Feeds)
         {
             var key = $"Nuplane:Setup:Feeds:{SourceName(feed.Id)}";
+            settings[key + ":Trust"] = "Trusted";
             settings[key + ":ServiceIndex"] = feed.ServiceIndex;
             if (feed.CredentialVariable is { } variable)
             {
@@ -71,7 +72,6 @@ internal static class StartupPackages
         {
             BasePath = contentRoot,
             RequirePinnedVersions = true,
-            ConfigureBuilder = static (builder, configuration) => builder.AddDirectoryFeedsFromConfiguration(configuration)
         }, deadline.Token);
         if (result.Skipped)
             throw new InvalidOperationException($"Nuplane skipped the startup package restore ({result.SkipReason}).");

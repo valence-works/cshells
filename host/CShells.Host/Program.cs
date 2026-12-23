@@ -8,7 +8,6 @@ using CShells.Nuplane;
 using Nuplane;
 using Nuplane.Loading;
 using Nuplane.Loading.Hosting.Builder;
-using Nuplane.Sources.Directory.Configuration;
 
 if (args is ["--health-probe"])
 {
@@ -59,11 +58,12 @@ if (!allowStartup)
     {
         packages.AddInMemoryCollection(new Dictionary<string, string?>
         {
+            ["Nuplane:Setup:Feeds:baked:Trust"] = "Trusted",
             ["Nuplane:Setup:Feeds:baked:DirectoryPath"] = archives,
             ["Nuplane:Setup:Feeds:baked:Directory:Role"] = "Cache",
             ["Nuplane:Setup:Feeds:baked:Directory:Watch"] = "false",
-            ["Nuplane:Convergence:Manifest:Enabled"] = "true",
-            ["Nuplane:Convergence:Manifest:Path"] = manifest,
+            ["Nuplane:DesiredState:Manifest:Enabled"] = "true",
+            ["Nuplane:DesiredState:Manifest:Path"] = manifest,
             ["Nuplane:LockFile:Mode"] = "Strict",
             ["Nuplane:LockFile:Path"] = lockPath,
             ["Nuplane:LockFile:FailOnHashMismatch"] = "true"
@@ -74,7 +74,6 @@ var nuplane = packages.GetSection("Nuplane");
 builder.Services.AddNuplane(nuplane, options =>
 {
     options.UseBasePath(builder.Environment.ContentRootPath);
-    options.AddDirectoryFeedsFromConfiguration(nuplane);
     options.AutoloadPackages(nuplane.GetSection("Loading"));
 });
 builder.Services.Configure<LoadingOptions>(loading =>

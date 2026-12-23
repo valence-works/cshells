@@ -7,6 +7,5 @@
     <PackageReference Include="CShells.Nuplane" />
     <PackageReference Include="Nuplane" />
     <PackageReference Include="Nuplane.Loading" />
-    <PackageReference Include="Nuplane.Sources.Directory" />
   </ItemGroup>
 </Project>

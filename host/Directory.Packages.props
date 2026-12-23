@@ -6,8 +6,7 @@
     <PackageVersion Include="CShells.AspNetCore" Version="0.0.36" />
     <PackageVersion Include="CShells.AspNetCore.Abstractions" Version="0.0.36" />
     <PackageVersion Include="CShells.Nuplane" Version="0.0.36" />
-    <PackageVersion Include="Nuplane" Version="0.0.15" />
-    <PackageVersion Include="Nuplane.Loading" Version="0.0.15" />
-    <PackageVersion Include="Nuplane.Sources.Directory" Version="0.0.15" />
+    <PackageVersion Include="Nuplane" Version="1.0.2" />
+    <PackageVersion Include="Nuplane.Loading" Version="1.0.2" />
   </ItemGroup>
 </Project>

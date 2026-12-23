@@ -28,37 +28,28 @@
       },
       "Nuplane": {
         "type": "Direct",
-        "requested": "[0.0.15, )",
-        "resolved": "0.0.15",
-        "contentHash": "psdnr45tl3YlgI2HiRjU/EgBmO3BulZIFi9vxnYbEY9H6UA3cLL92vODg1TgNWeksHJiMUurUYuBZmeRsEVTIA==",
+        "requested": "[1.0.2, )",
+        "resolved": "1.0.2",
+        "contentHash": "HXA1TRrLdRrRab91tn97wBdwB1NJW/6/7HSS1rn/i+dfNZqFgvbaK56rdzL9WcZQEGKVe3sYpWsccvJo+yqkWQ==",
         "dependencies": {
           "Microsoft.Extensions.Resilience": "10.1.0",
           "NuGet.Frameworks": "6.13.1",
           "NuGet.Protocol": "6.13.1",
           "NuGet.Resolver": "6.13.1",
           "NuGet.Versioning": "6.13.1",
-          "Nuplane.Abstractions": "0.0.15",
+          "Nuplane.Abstractions": "1.0.2",
           "Polly.Extensions": "8.6.5"
         }
       },
       "Nuplane.Loading": {
         "type": "Direct",
-        "requested": "[0.0.15, )",
-        "resolved": "0.0.15",
-        "contentHash": "/5+EqI1eyBk/us1tCVSRAUVMZsYgctJtgeoJvZMqxe2zXazDelTmhJ2pDXZuceh24PzDlDNxfU5MkjtjnH/I9g==",
+        "requested": "[1.0.2, )",
+        "resolved": "1.0.2",
+        "contentHash": "bC7VqyiXcVYFs/Ru5P2Tfvdz2lDj50Tzi2kDk6MR0LTa+rVZIMiz74rB5QiqzVZUqsZeQ+FItirLykeFKqMIxw==",
         "dependencies": {
-          "Nuplane": "0.0.15",
-          "Nuplane.Abstractions": "0.0.15",
-          "Nuplane.Loading.Abstractions": "0.0.15"
-        }
-      },
-      "Nuplane.Sources.Directory": {
-        "type": "Direct",
-        "requested": "[0.0.15, )",
-        "resolved": "0.0.15",
-        "contentHash": "GJCZSTvXt5B9ImmYz9vkwtj76ff2tR6AaB01pMCeU4+gmSdx9Q55LLKpkB36UWMseZCpD0PtJC2tziQ+D0B8qA==",
-        "dependencies": {
-          "Nuplane": "0.0.15"
+          "Nuplane": "1.0.2",
+          "Nuplane.Abstractions": "1.0.2",
+          "Nuplane.Loading.Abstractions": "1.0.2"
         }
       },
       "CShells": {
@@ -179,15 +170,15 @@
       },
       "Nuplane.Abstractions": {
         "type": "Transitive",
-        "resolved": "0.0.15",
-        "contentHash": "IGmLRHXJ/BcHWmjfilrikRFCkkJOyb5V7KoRld+yxGB0PzmWxEaBUWsz0+FXEIrmDz7lOoDESq7MI8XADRUoNA=="
+        "resolved": "1.0.2",
+        "contentHash": "pWY7AnQOH5c2xYlAEg48lRNHoC8HkiGRl4ef+tCYv5zWUSyHdGGzvwStvFPRAP9Hn2vMztKMDuMT/jt5JeUZiQ=="
       },
       "Nuplane.Loading.Abstractions": {
         "type": "Transitive",
-        "resolved": "0.0.15",
-        "contentHash": "lDjC7irExdJXl2Br9kiOz9hhYewlXLEgpw8hi2S0DILX3JRbhNl/pTcj62fEntLAYa5zBMGBmO+/zezdJLRnMA==",
+        "resolved": "1.0.2",
+        "contentHash": "N8jBbmD5g3gkUimQ5UrnbKwhAz7Ywg+bBwO4SCfOy6F+J9705VWObB2BMhwMZYNP1FZ3lbC352+BLpHjokzR2A==",
         "dependencies": {
-          "Nuplane.Abstractions": "0.0.15"
+          "Nuplane.Abstractions": "1.0.2"
         }
       },
       "Polly.Core": {
