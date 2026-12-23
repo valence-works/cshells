@@ -88,6 +88,20 @@ verify() {
 }
 
 verify
+# Kubernetes probes the HTTP endpoint without running Docker HEALTHCHECK.
+container=$(docker run --network none --no-healthcheck -d "$tag")
+for _ in {1..30}; do
+    if docker exec "$container" bash -ec '
+        exec 3<>/dev/tcp/127.0.0.1/8080
+        printf "GET /health/ready HTTP/1.0\r\nHost: localhost\r\n\r\n" >&3
+        cat <&3' >ready.http 2>/dev/null && grep -q '^HTTP/1\.[01] 200 ' ready.http; then break; fi
+    sleep 1
+done
+grep -q '^HTTP/1\.[01] 200 ' ready.http
+tail -1 ready.http | jq -e '. == {"status":"ready"}'
+docker rm -f "$container" >/dev/null
+container=
+
 # An operator may already have the workaround configured.
 verify -e Nuplane__Loading__SharedAssemblies__0__Name=cshells.abstractions \
        -e Nuplane__Loading__SharedAssemblies__0__MajorVersion=0

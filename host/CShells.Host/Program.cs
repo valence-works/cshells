@@ -4,7 +4,6 @@ using CShells.AspNetCore.Extensions;
 using CShells.AspNetCore.Features;
 using CShells.DependencyInjection;
 using CShells.Features;
-using CShells.Lifecycle;
 using CShells.Nuplane;
 using Nuplane;
 using Nuplane.Loading;
@@ -98,42 +97,12 @@ builder.Services.AddCShellsAspNetCore(shells => shells
         routing.ExcludePaths = ["/health/live", "/health/ready"];
     }));
 
+builder.Services.AddSingleton<ShellReadiness>();
+builder.Services.AddHostedService(services => services.GetRequiredService<ShellReadiness>());
 var app = builder.Build();
 app.MapGet("/health/live", () => Results.Ok(new { status = "live" }));
-var ready = false;
-app.MapGet("/health/ready", async (HttpContext context, IShellRegistry registry, IRuntimeFeatureCatalog catalog,
-    CancellationToken cancellationToken) =>
-{
-    // Only the container probe may trigger instance-wide activation. Other
-    // callers see its last result without learning the shell inventory.
-    if (context.Connection.RemoteIpAddress is not { } address || !System.Net.IPAddress.IsLoopback(address))
-        return Volatile.Read(ref ready) ? Results.Ok(new { status = "ready" }) : Results.StatusCode(503);
-    var names = app.Configuration.GetSection("CShells:Shells").GetChildren().Select(shell => shell.Key).ToArray();
-    try
-    {
-        var snapshot = await catalog.GetSnapshotAsync(cancellationToken);
-        var available = snapshot.FeatureDescriptors.Select(feature => feature.Id)
-            .ToHashSet(StringComparer.OrdinalIgnoreCase);
-        foreach (var name in names)
-        {
-            var blueprint = await registry.GetBlueprintAsync(name, cancellationToken)
-                ?? throw new InvalidOperationException($"Shell '{name}' has no blueprint.");
-            var settings = await blueprint.Blueprint.ComposeAsync(cancellationToken);
-            var missing = settings.EnabledFeatures.Except(available, StringComparer.OrdinalIgnoreCase).ToArray();
-            if (missing.Length > 0)
-                throw new InvalidOperationException($"Shell '{name}' has unavailable features: {string.Join(", ", missing)}.");
-            await registry.GetOrActivateAsync(name, cancellationToken);
-        }
-        Volatile.Write(ref ready, true);
-        return Results.Ok(new { status = "ready" });
-    }
-    catch (Exception error) when (!cancellationToken.IsCancellationRequested)
-    {
-        Volatile.Write(ref ready, false);
-        app.Logger.LogError(error, "A configured shell could not be activated");
-        return Results.Json(new { status = "not-ready" }, statusCode: 503);
-    }
-});
+app.MapGet("/health/ready", (ShellReadiness check) =>
+    check.Ready ? Results.Ok(new { status = "ready" }) : Results.StatusCode(503));
 app.MapShells();
 await app.RunAsync();
 return 0;
