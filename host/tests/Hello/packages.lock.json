@@ -1,0 +1,30 @@
+{
+  "version": 1,
+  "dependencies": {
+    "net10.0": {
+      "CShells.AspNetCore.Abstractions": {
+        "type": "Direct",
+        "requested": "[0.0.36, )",
+        "resolved": "0.0.36",
+        "contentHash": "oXORCThCSRULjjc73wOPQV9JDHRFFaStqeE6HoEEGMsK05Sl+73bDWSu31YVs3peUvK/9DrH/tOO3xvVkPjfTg==",
+        "dependencies": {
+          "CShells.Abstractions": "0.0.36",
+          "JetBrains.Annotations": "2025.2.4"
+        }
+      },
+      "CShells.Abstractions": {
+        "type": "Transitive",
+        "resolved": "0.0.36",
+        "contentHash": "U8d78DO0ObxzoOfhzBQUCNQrxTTyO/dCc511ifX6RoiKzWETj7D2PNHqMnfZrpStsfjMdXSHXUIz1Kp2B8SgSQ==",
+        "dependencies": {
+          "JetBrains.Annotations": "2025.2.4"
+        }
+      },
+      "JetBrains.Annotations": {
+        "type": "Transitive",
+        "resolved": "2025.2.4",
+        "contentHash": "TwbgxAkXxY+vNEhNVx/QXjJ4vqxmepOjsgRvvImQPbHkHMMb4W+ahL3laMsxXKtNT7iMy+E1B3xkqao2hf1n3A=="
+      }
+    }
+  }
+}

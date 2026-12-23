@@ -1,0 +1,129 @@
+name: Stock host
+on:
+  pull_request:
+    paths:
+      - 'host/**'
+      - '.github/workflows/stock-host.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: stock-host-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  STOCK_HOST_IMAGE: ghcr.io/valence-works/cshells-host
+  VERSION: '0.0.36'
+
+jobs:
+  verify:
+    strategy:
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.x'
+      - run: docker buildx create --driver docker-container --use --name stock-host-test
+      - run: bash host/tests/check.sh
+
+  build-stock-host:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    needs: verify
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Build and push the stock host by digest
+        env:
+          ARCH: ${{ matrix.arch }}
+          GHCR_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          unset GHCR_TOKEN
+          docker buildx create --driver docker-container --use --name stock-host
+          docker buildx build --platform "linux/$ARCH" --file host/CShells.Host/Dockerfile \
+            --pull --provenance=false --progress=plain \
+            --label "org.opencontainers.image.version=$VERSION" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            --output "type=image,name=$STOCK_HOST_IMAGE,push-by-digest=true,name-canonical=true,push=true" \
+            --metadata-file "$RUNNER_TEMP/host-image.json" host
+          mkdir -p "$RUNNER_TEMP/host-digests"
+          jq -er '."containerimage.digest" | select(test("^sha256:[a-f0-9]{64}$"))' \
+            "$RUNNER_TEMP/host-image.json" > "$RUNNER_TEMP/host-digests/$ARCH"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: stock-host-digest-${{ matrix.arch }}
+          path: ${{ runner.temp }}/host-digests/${{ matrix.arch }}
+          if-no-files-found: error
+          overwrite: true
+
+  publish-stock-host:
+    needs: build-stock-host
+    runs-on: ubuntu-24.04
+    permissions:
+      packages: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: stock-host-digest-*
+          merge-multiple: true
+          path: digests
+
+      - name: Publish the stock host release tag
+        env:
+          GHCR_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          unset GHCR_TOKEN
+
+          ref="$STOCK_HOST_IMAGE:$VERSION"
+          if docker buildx imagetools inspect --raw "$ref" > "$RUNNER_TEMP/host-index.json" 2> "$RUNNER_TEMP/host-inspect.log"; then
+            # A release retry can reuse an index already published for this commit.
+            if jq -e --arg version "$VERSION" --arg revision "$GITHUB_SHA" '
+              .annotations["org.opencontainers.image.version"] == $version and
+              .annotations["org.opencontainers.image.revision"] == $revision and
+              ([.manifests[].platform | "\(.os)/\(.architecture)"] | sort) == ["linux/amd64", "linux/arm64"]
+            ' "$RUNNER_TEMP/host-index.json" > /dev/null; then
+              echo "The stock host release is already published at $ref."
+              exit 0
+            fi
+            echo "::error::The stock host tag $ref already exists for a different image."
+            exit 1
+          fi
+          if ! grep -qiE 'not found|manifest unknown' "$RUNNER_TEMP/host-inspect.log"; then
+            cat "$RUNNER_TEMP/host-inspect.log" >&2
+            exit 1
+          fi
+
+          amd64="$(grep -Ex 'sha256:[a-f0-9]{64}' digests/amd64)"
+          arm64="$(grep -Ex 'sha256:[a-f0-9]{64}' digests/arm64)"
+          docker buildx imagetools create --tag "$ref" \
+            --annotation "index:org.opencontainers.image.description=CShells ASP.NET Core host" \
+            --annotation "index:org.opencontainers.image.version=$VERSION" \
+            --annotation "index:org.opencontainers.image.revision=$GITHUB_SHA" \
+            "$STOCK_HOST_IMAGE@$amd64" "$STOCK_HOST_IMAGE@$arm64"
+          docker buildx imagetools inspect "$ref"
