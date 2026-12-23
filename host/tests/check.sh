@@ -14,14 +14,13 @@ cleanup() {
     docker image rm "$tag" >/dev/null 2>&1 || true
 }
 trap cleanup EXIT
-if [[ -n "${STOCK_HOST_DIGEST:-}" ]]; then
-    skopeo copy --preserve-digests "docker://$STOCK_HOST_IMAGE@$STOCK_HOST_DIGEST" "oci:$proof/base:stock"
-    jq -e --arg digest "$STOCK_HOST_DIGEST" '.manifests | length == 1 and .[0].digest == $digest' "$proof/base/index.json" >/dev/null
+if [[ -n "${STOCK_HOST_LAYOUT:-}" ]]; then
+    cp -R "$STOCK_HOST_LAYOUT" "$proof/base"
 else
     docker buildx build --platform "$platform" --provenance=false -f CShells.Host/Dockerfile \
         --output "type=oci,dest=$proof/base,tar=false" .
 fi
-dotnet tool install ValenceWorks.Rivetline.Cli --version 1.3.0 --tool-path "$proof/cli" --configfile NuGet.Config
+dotnet tool install ValenceWorks.Rivetline.Cli --version 1.4.0 --tool-path "$proof/cli" --configfile NuGet.Config
 dotnet restore tests/Hello --locked-mode --configfile NuGet.Config
 dotnet pack tests/Hello --no-restore -p:PackageVersion=1.0.0 -c Release -o "$proof/feed"
 mkdir "$proof/context"
@@ -112,7 +111,7 @@ cat >startup.json <<'JSON'
 {"feeds":[{"id":"23456789-0000-0000-0000-000000000001","serviceIndex":"https://example.invalid/index.json"}],"packages":[{"sourceId":"23456789-0000-0000-0000-000000000001","id":"CShells.Host.Tests.Hello","version":"2.0.0"}]}
 JSON
 reject() {
-    container=$(docker run --network none --ulimit core=0 -d -v "$PWD/startup.json:/app/profile/startup.json:ro" "$tag")
+    container=$(docker run --network none --ulimit core=0 -d -v "${2:-$PWD/startup.json:/app/profile/startup.json:ro}" "$tag")
     for _ in {1..30}; do
         docker logs "$container" >rejected.log 2>&1
         if grep -F "$1" rejected.log; then
@@ -125,6 +124,12 @@ reject() {
     cat rejected.log >&2
     return 1
 }
+mkdir -p partial/packages
+reject 'A package profile requires both' "$PWD/partial:/app/profile:ro"
+echo '{}' >partial/nuplane.lock.json
+reject 'A package profile requires both' "$PWD/partial:/app/profile:ro"
+mv partial/nuplane.lock.json partial/profile-desired.json
+reject 'A package profile requires both' "$PWD/partial:/app/profile:ro"
 reject 'cannot change a baked package'
 jq '.feeds[0].serviceIndex="http://example.invalid/index.json"' startup.json >invalid.json
 mv invalid.json startup.json

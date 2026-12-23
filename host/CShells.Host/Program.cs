@@ -30,6 +30,12 @@ var manifest = Path.Combine(profile, "profile-desired.json");
 builder.Configuration.AddJsonFile(Path.Combine(profile, "shells.json"), optional: true)
     .AddEnvironmentVariables().AddCommandLine(args);
 var allowStartup = File.Exists(Path.Combine(profile, "startup.json"));
+var lockPath = Path.Combine(profile, "nuplane.lock.json");
+var archives = Path.Combine(profile, "packages");
+var hasManifest = File.Exists(manifest);
+if (hasManifest != File.Exists(lockPath) || (!hasManifest && (allowStartup || Directory.Exists(archives))))
+    throw new InvalidOperationException("A package profile requires both profile-desired.json and nuplane.lock.json.");
+
 // Keep the preflight manifest and strict lock under one launch's ownership for
 // the entire runtime. A second replica needs its own writable store.
 using var startupLease = allowStartup
@@ -49,17 +55,17 @@ if (!allowStartup)
         ["Nuplane:Loading:Enabled"] = "true",
         ["Nuplane:Loading:DefaultLoadMode"] = "HostIntegrated"
     });
-    if (File.Exists(manifest))
+    if (hasManifest)
     {
         packages.AddInMemoryCollection(new Dictionary<string, string?>
         {
-            ["Nuplane:Setup:Feeds:baked:DirectoryPath"] = Path.Combine(profile, "packages"),
+            ["Nuplane:Setup:Feeds:baked:DirectoryPath"] = archives,
             ["Nuplane:Setup:Feeds:baked:Directory:Role"] = "Cache",
             ["Nuplane:Setup:Feeds:baked:Directory:Watch"] = "false",
             ["Nuplane:Convergence:Manifest:Enabled"] = "true",
             ["Nuplane:Convergence:Manifest:Path"] = manifest,
             ["Nuplane:LockFile:Mode"] = "Strict",
-            ["Nuplane:LockFile:Path"] = Path.Combine(profile, "nuplane.lock.json"),
+            ["Nuplane:LockFile:Path"] = lockPath,
             ["Nuplane:LockFile:FailOnHashMismatch"] = "true"
         });
     }

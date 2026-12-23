@@ -1,6 +1,6 @@
 # CShells Host
 
-Use the non-root .NET 10 image `ghcr.io/valence-works/cshells-host:0.0.36` on Linux ARM64 or AMD64. Pin its index digest when building a distribution. The host listens on port 8080. Docker health runs `--health-probe` against `/health/ready`, which reports the last background check. The host checks feature discovery and activates configured shells independently of Docker. HTTP requests never list or activate shells. `/health/live` only checks the process.
+Use the non-root .NET 10 image `ghcr.io/valence-works/cshells-host:0.0.36` on Linux ARM64 or AMD64. Pin its index digest when building a distribution. The host listens on port 8080. Docker health runs `--health-probe` against `/health/ready`, which reports the last background check. The host checks feature discovery and activates configured shells independently of Docker. Health requests never list or activate shells. A routed application request can activate a cold shell. `/health/live` only checks the process.
 
 ## Build a profile
 
@@ -33,8 +33,10 @@ An explicit `/app/profile/startup.json` enables additional packages. Include the
 
 Omit `credentialVariable` for a public feed. Supply private credentials through the named deployment environment variable. Use `username:password` for feeds requiring both fields. A bare token uses a placeholder username. Startup requires feed connectivity and a writable `/app/.nuplane` dedicated to one replica. The host holds an exclusive startup lease until exit. Nuplane resolves additions under the baked pins, then the host checks versions, sources and hashes before loading from a combined strict lock. It refuses to replace a baked package.
 
+Only enable feeds you trust to supply executable code. The startup lock records the bytes resolved on that launch. For reproducible deployments across fresh replicas, use a feed that enforces immutable versions or bake the extensions into the image.
+
 ## Verify and publish
 
-Run `bash host/tests/check.sh` with Docker Buildx, .NET 10, Skopeo, OpenSSL and jq, with outbound access to package and image registries. The test uses a complete feature dependency graph and checks an offline route, duplicate operator settings and both rejected and successful startup policies through an isolated HTTPS feed. The Stock host workflow runs on both architectures. Dispatch it from main to publish a new immutable version. Each native job retrieves its pushed platform manifest by digest and runs the same tests before the workflow assembles the release index. The CShells repository needs Actions write access to the existing GHCR package. Update the workflow version and the package references and locks together for a runtime upgrade.
+Run `bash host/tests/check.sh` with Docker Buildx, .NET 10, Skopeo, OpenSSL and jq, with outbound access to package and image registries. The test uses a complete feature dependency graph and checks an offline route, duplicate operator settings and both rejected and successful startup policies through an isolated HTTPS feed. The Stock host workflow runs on both architectures. Dispatch it from main to publish a new immutable version. Each native job tests the exact OCI layout it hands to the publisher. Only the publishing job can write to GHCR. It checks the platform and revision, uploads both manifests by digest and assembles the release index. The CShells repository needs Actions write access to the existing GHCR package. Update the workflow version and the package references and locks together for a runtime upgrade.
 
 The host and startup package code derive from [Nuplane Image Builder](https://github.com/valence-works/nuplane-image-builder/tree/db86fadd92aea38d9d0711acade0e4205cb73fc2) and [Rivetline](https://github.com/valence-works/rivetline/tree/76e8859). See the [MIT notice](LICENSE).

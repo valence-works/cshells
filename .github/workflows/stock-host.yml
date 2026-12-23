@@ -19,28 +19,8 @@ env:
 
 jobs:
   verify:
-    if: github.event_name == 'pull_request'
-    strategy:
-      matrix:
-        runner: [ubuntu-24.04, ubuntu-24.04-arm]
-    runs-on: ${{ matrix.runner }}
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
     timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-dotnet@v5
-        with:
-          dotnet-version: '10.0.x'
-      - run: docker buildx create --driver docker-container --use --name stock-host-test
-      - run: sudo apt-get update -qq && sudo apt-get install -y skopeo
-      - run: bash host/tests/check.sh
-
-  build-stock-host:
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
-    permissions:
-      contents: read
-      packages: write
     strategy:
       matrix:
         include:
@@ -55,50 +35,45 @@ jobs:
           ref: ${{ github.sha }}
           persist-credentials: false
 
-      - uses: actions/setup-dotnet@v5
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
         with:
           dotnet-version: '10.0.x'
       - run: sudo apt-get update -qq && sudo apt-get install -y skopeo
-      - name: Build, push and verify the stock host by digest
+      - name: Build and verify the release layout
         env:
           ARCH: ${{ matrix.arch }}
-          GHCR_TOKEN: ${{ github.token }}
+          STOCK_HOST_LAYOUT: ${{ runner.temp }}/stock-host
         run: |
           set -euo pipefail
-          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
-          unset GHCR_TOKEN
           docker buildx create --driver docker-container --use --name stock-host
           docker buildx build --platform "linux/$ARCH" --file host/CShells.Host/Dockerfile \
             --pull --provenance=false --progress=plain \
             --label "org.opencontainers.image.version=$HOST_VERSION" \
             --label "org.opencontainers.image.revision=$GITHUB_SHA" \
-            --output "type=image,name=$STOCK_HOST_IMAGE,oci-mediatypes=true,push-by-digest=true,name-canonical=true,push=true" \
-            --metadata-file "$RUNNER_TEMP/host-image.json" host
-          mkdir -p "$RUNNER_TEMP/host-digests"
-          jq -er '."containerimage.digest" | select(test("^sha256:[a-f0-9]{64}$"))' \
-            "$RUNNER_TEMP/host-image.json" > "$RUNNER_TEMP/host-digests/$ARCH"
-          export STOCK_HOST_DIGEST
-          STOCK_HOST_DIGEST="$(cat "$RUNNER_TEMP/host-digests/$ARCH")"
+            --output "type=oci,dest=$STOCK_HOST_LAYOUT,tar=false" host
           bash host/tests/check.sh
-
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: github.event_name == 'workflow_dispatch'
         with:
-          name: stock-host-digest-${{ matrix.arch }}
-          path: ${{ runner.temp }}/host-digests/${{ matrix.arch }}
+          name: stock-host-${{ matrix.arch }}
+          path: ${{ runner.temp }}/stock-host
+          compression-level: 0
           if-no-files-found: error
           overwrite: true
+          retention-days: 1
 
   publish-stock-host:
-    needs: build-stock-host
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    needs: verify
     runs-on: ubuntu-24.04
     permissions:
       packages: write
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: stock-host-digest-*
-          merge-multiple: true
-          path: digests
+          pattern: stock-host-*
+          path: candidates
+      - run: sudo apt-get update -qq && sudo apt-get install -y skopeo
 
       - name: Publish the stock host release tag
         env:
@@ -108,8 +83,20 @@ jobs:
           printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
           unset GHCR_TOKEN
 
-          amd64="$(grep -Ex 'sha256:[a-f0-9]{64}' digests/amd64)"
-          arm64="$(grep -Ex 'sha256:[a-f0-9]{64}' digests/arm64)"
+          for arch in amd64 arm64; do
+            layout="candidates/stock-host-$arch"
+            digest=$(jq -er '.manifests | select(length == 1) | .[0].digest | select(test("^sha256:[a-f0-9]{64}$"))' "$layout/index.json")
+            skopeo inspect --config "oci:$layout" | jq -e --arg arch "$arch" --arg revision "$GITHUB_SHA" --arg version "$HOST_VERSION" '
+              .os == "linux" and .architecture == $arch and
+              .config.Labels["org.opencontainers.image.revision"] == $revision and
+              .config.Labels["org.opencontainers.image.version"] == $version
+            ' >/dev/null
+            skopeo copy --preserve-digests --digestfile "$RUNNER_TEMP/$arch" \
+              "oci:$layout" "docker://$STOCK_HOST_IMAGE@$digest"
+            test "$(cat "$RUNNER_TEMP/$arch")" = "$digest"
+          done
+          amd64=$(cat "$RUNNER_TEMP/amd64")
+          arm64=$(cat "$RUNNER_TEMP/arm64")
           ref="$STOCK_HOST_IMAGE:$HOST_VERSION"
           if docker buildx imagetools inspect --raw "$ref" > "$RUNNER_TEMP/host-index.json" 2> "$RUNNER_TEMP/host-inspect.log"; then
             # A release retry can reuse an index already published for the exact verified manifests.
