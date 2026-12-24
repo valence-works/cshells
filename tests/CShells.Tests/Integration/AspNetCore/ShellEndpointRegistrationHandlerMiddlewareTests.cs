@@ -1,14 +1,19 @@
+using System.Security.Claims;
+using System.Text.Encodings.Web;
 using CShells.AspNetCore.Features;
 using CShells.AspNetCore.Middleware;
 using CShells.AspNetCore.Notifications;
 using CShells.AspNetCore.Routing;
 using CShells.Features;
 using CShells.Lifecycle;
+using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 
 namespace CShells.Tests.Integration.AspNetCore;
 
@@ -83,6 +88,36 @@ public class ShellEndpointRegistrationHandlerMiddlewareTests
         await ActivateAsync(shell);
 
         Assert.Null(GetPipeline("acme", 1));
+    }
+
+    [Fact(DisplayName = "A shell with authentication but no middleware features still gets a pipeline")]
+    public async Task ActiveTransition_AuthenticationWithoutMiddlewareFeatures_RegistersPipeline()
+    {
+        var shell = CreateShell("acme", generation: 1, pathPrefix: null, AddTestAuthentication);
+
+        await ActivateAsync(shell);
+
+        Assert.NotNull(GetPipeline("acme", 1));
+    }
+
+    [Fact(DisplayName = "Authentication runs before feature middleware so features see HttpContext.User")]
+    public async Task Pipeline_Authentication_RunsBeforeFeatureMiddleware()
+    {
+        var shell = CreateShell("acme", generation: 1, pathPrefix: null, AddTestAuthentication,
+            ("CaptureUser", typeof(CaptureUserFeature)));
+
+        await ActivateAsync(shell);
+        var ctx = new DefaultHttpContext();
+        ctx.Request.Path = "/";
+        ctx.Request.Headers[HandlerAuthHandler.HeaderName] = "bob";
+        ctx.RequestServices = shell.ServiceProvider;
+
+        var pipeline = GetPipeline("acme", 1)
+            ?? throw new InvalidOperationException("Expected an authentication pipeline.");
+        await pipeline(ctx);
+
+        Assert.Equal("bob", ctx.Items["user"] as string);
+        Assert.True(ctx.User.Identity?.IsAuthenticated);
     }
 
     [Fact(DisplayName = "Features apply in ascending Order; a feature without an override defaults to 0")]
@@ -265,7 +300,15 @@ public class ShellEndpointRegistrationHandlerMiddlewareTests
     private RequestDelegate? GetPipeline(string name, int generation) =>
         _pipelines.Get(new ShellId(name), generation, _ => Task.CompletedTask);
 
-    private static IShell CreateShell(string name, int generation, string? pathPrefix, params (string Id, Type Type)[] features)
+    private static IShell CreateShell(string name, int generation, string? pathPrefix, params (string Id, Type Type)[] features) =>
+        CreateShell(name, generation, pathPrefix, configureServices: null, features);
+
+    private static IShell CreateShell(
+        string name,
+        int generation,
+        string? pathPrefix,
+        Action<IServiceCollection>? configureServices,
+        params (string Id, Type Type)[] features)
     {
         var settings = new ShellSettings(new ShellId(name), features.Select(f => f.Id).ToList());
         if (pathPrefix is not null)
@@ -278,7 +321,16 @@ public class ShellEndpointRegistrationHandlerMiddlewareTests
         var services = new ServiceCollection();
         services.AddSingleton(settings);
         services.AddSingleton<IEnumerable<ShellFeatureDescriptor>>(descriptors);
+        configureServices?.Invoke(services);
         return new ShellMiddlewareTests.FakeShell(ShellDescriptor.Create(name, generation), services.BuildServiceProvider());
+    }
+
+    private static void AddTestAuthentication(IServiceCollection services)
+    {
+        services.AddLogging();
+        services
+            .AddAuthentication(HandlerAuthHandler.SchemeName)
+            .AddScheme<AuthenticationSchemeOptions, HandlerAuthHandler>(HandlerAuthHandler.SchemeName, _ => { });
     }
 
     private sealed record PipelineRun(
@@ -394,6 +446,39 @@ public class ShellEndpointRegistrationHandlerMiddlewareTests
         public void ConfigureServices(IServiceCollection services) { }
         public void UseMiddleware(IApplicationBuilder app, IHostEnvironment? environment) =>
             throw new InvalidOperationException("broken feature");
+    }
+
+    private sealed class CaptureUserFeature : IMiddlewareShellFeature
+    {
+        public void ConfigureServices(IServiceCollection services) { }
+
+        public void UseMiddleware(IApplicationBuilder app, IHostEnvironment? environment) =>
+            app.Use(next => ctx =>
+            {
+                ctx.Items["user"] = ctx.User.Identity?.Name;
+                return next(ctx);
+            });
+    }
+
+    private sealed class HandlerAuthHandler(
+        IOptionsMonitor<AuthenticationSchemeOptions> options,
+        ILoggerFactory logger,
+        UrlEncoder encoder)
+        : AuthenticationHandler<AuthenticationSchemeOptions>(options, logger, encoder)
+    {
+        public const string SchemeName = "HandlerTest";
+        public const string HeaderName = "X-Test-User";
+
+        protected override Task<AuthenticateResult> HandleAuthenticateAsync()
+        {
+            if (!Request.Headers.TryGetValue(HeaderName, out var values) || string.IsNullOrWhiteSpace(values))
+                return Task.FromResult(AuthenticateResult.NoResult());
+
+            var identity = new ClaimsIdentity(Scheme.Name);
+            identity.AddClaim(new Claim(ClaimTypes.Name, values.ToString()!));
+            return Task.FromResult(AuthenticateResult.Success(
+                new AuthenticationTicket(new ClaimsPrincipal(identity), Scheme.Name)));
+        }
     }
 
     private sealed class ActivatorFeatureFactory : IShellFeatureFactory

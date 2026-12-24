@@ -243,9 +243,12 @@ public static class CShellsBuilderExtensions
         /// </para>
         /// <para>
         /// <strong>How it works:</strong>
-        /// The authentication middleware runs at the root level and uses the registered <see cref="IAuthenticationSchemeProvider"/>.
         /// <see cref="ShellAuthenticationSchemeProvider"/> intercepts scheme lookups and resolves them from the current shell's
         /// service provider, allowing each shell to have isolated authentication configurations.
+        /// When a shell registers its own <see cref="IAuthenticationSchemeProvider"/> (typically via
+        /// <c>AddAuthentication</c> in a feature), <c>MapShells()</c> also runs <c>UseAuthentication</c>
+        /// at the head of that shell's pipeline so feature middleware sees an authenticated
+        /// <c>HttpContext.User</c> even if the host's authentication middleware is registered later.
         /// </para>
         /// </remarks>
         /// <example>
@@ -258,7 +261,6 @@ public static class CShellsBuilderExtensions
         ///
         /// // In middleware pipeline
         /// app.UseRouting();
-        /// app.UseAuthentication();
         /// app.MapShells();
         /// </code>
         /// </example>
@@ -283,9 +285,10 @@ public static class CShellsBuilderExtensions
         /// </para>
         /// <para>
         /// <strong>How it works:</strong>
-        /// The authorization middleware runs at the root level and uses the registered <see cref="IAuthorizationPolicyProvider"/>.
         /// <see cref="ShellAuthorizationPolicyProvider"/> intercepts policy lookups and resolves them from the current shell's
         /// service provider, allowing each shell to have isolated authorization policy configurations.
+        /// When a shell also registered <c>AddAuthorization</c>, <c>MapShells()</c> runs
+        /// <c>UseAuthorization</c> immediately after <c>UseAuthentication</c> in that shell's pipeline.
         /// </para>
         /// </remarks>
         /// <example>
@@ -298,7 +301,6 @@ public static class CShellsBuilderExtensions
         ///
         /// // In middleware pipeline
         /// app.UseRouting();
-        /// app.UseAuthorization(); // Call BEFORE MapShells
         /// app.MapShells();
         /// </code>
         /// </example>
@@ -321,6 +323,11 @@ public static class CShellsBuilderExtensions
         /// <remarks>
         /// <para>
         /// This is a convenience method that combines <see cref="WithAuthentication"/> and <see cref="WithAuthorization"/>.
+        /// Shells that register their own authentication schemes then get <c>UseAuthentication</c>
+        /// at the head of the per-shell pipeline composed by <c>MapShells()</c>.
+        /// <c>UseAuthorization</c> is added immediately after it only when that shell also
+        /// registered an authorization policy provider. Shells without schemes are unchanged
+        /// and keep serving anonymous requests.
         /// </para>
         /// </remarks>
         /// <example>
@@ -332,11 +339,12 @@ public static class CShellsBuilderExtensions
         ///     .WithAuthenticationAndAuthorization()
         /// );
         ///
-        /// // In middleware pipeline
+        /// // Shell resolution must run before host UseAuthorization when policies
+        /// // live only in the shell: an upstream challenge cannot be undone later.
         /// app.UseRouting();
+        /// app.MapShells();
         /// app.UseAuthentication();
         /// app.UseAuthorization();
-        /// app.MapShells();
         /// </code>
         /// </example>
         public CShellsBuilder WithAuthenticationAndAuthorization()
