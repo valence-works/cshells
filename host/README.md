@@ -8,6 +8,19 @@ Copy shell settings to `/app/profile/shells.json`. To include packages, put the 
 
 The `io.valenceworks.image-profile` image labels describe the base. Contract `2` uses `tfm` and `deps` for the target framework and published dependency file. Only the comma-separated NuGet IDs in `provided` are guaranteed to extensions. Read their versions from the file's package libraries. The host shares those assemblies with Nuplane even when an extension carries its own copies.
 
+## CSS, JavaScript and images in packages
+
+Put these files in the `wwwroot` folder of a project that uses `Microsoft.NET.Sdk.Razor`, then pack it. The host serves them at `/_content/<PackageId>/`, the address the .NET SDK also uses:
+
+```html
+<link rel="stylesheet" href="~/_content/Example.Reports/css/site.css" asp-append-version="true" />
+<link rel="stylesheet" href="~/_content/Example.Reports/Example.Reports.bundle.scp.css" />
+```
+
+The second line loads the package's scoped CSS (`.cshtml.css` and `.razor.css` files). Packages packed with an SDK older than .NET 9 only offer it under the fingerprinted file name inside the package.
+
+The address is the same for every shell and does not include a shell's path. Anyone who can reach the host can read these files, without signing in and even when no shell enables the package's features.
+
 ## Optional startup packages
 
 An explicit `/app/profile/startup.json` enables additional packages. Include the baked manifest and lock even when their package lists are empty. This example requests one package from an approved HTTPS feed.
