@@ -25,7 +25,7 @@ dotnet restore tests/Hello --locked-mode --configfile NuGet.Config
 dotnet pack tests/Hello --no-restore -p:PackageVersion=1.0.0 -c Release -o "$proof/feed"
 mkdir "$proof/context"
 cat > "$proof/context/shells.json" <<'JSON'
-{"CShells":{"Shells":{"default":{"Values":{"Route":"demo"},"Configuration":{"WebRouting":{"Path":"$value:Route"}},"Features":{"Hello":true}}}}}
+{"CShells":{"Shells":{"default":{"Values":{"Route":"demo"},"Configuration":{"WebRouting":{"Path":"$value:Route"}},"Features":{"Hello":true}},"root":{"Configuration":{"WebRouting":{"Path":""}},"Features":{"CatchAll":true}}}}}
 JSON
 cat > "$proof/NuGet.Config" <<'XML'
 <configuration>
@@ -48,6 +48,17 @@ jq -e '.targets[0].nuGetLock.dependencies["net10.0"] |
        .["CShells.Host.Tests.Hello"].type == "Direct" and
        .["CShells.Abstractions"].type == "Transitive" and
        .["CShells.AspNetCore.Abstractions"].type == "Transitive"' image/distribution.lock.json >/dev/null
+
+fetch() {
+    docker exec "$container" bash -ec '
+        exec 3<>/dev/tcp/127.0.0.1/8080
+        printf "GET %s HTTP/1.0\r\nHost: localhost\r\n\r\n" "$1" >&3
+        cat <&3' bash "$1" | tr -d '\r' > response.http
+    if ! grep -q '^HTTP/1\.[01] 200 ' response.http; then
+        echo "GET $1 failed: $(head -1 response.http)" >&2
+        return 1
+    fi
+}
 
 verify() {
     container=$(docker run --network "${network:-none}" --pull never -d "$@" "$tag")
@@ -76,12 +87,19 @@ verify() {
     else
         diff -u expected.txt actual.txt
     fi
-    docker exec "$container" bash -ec '
-        exec 3<>/dev/tcp/127.0.0.1/8080
-        printf "GET /demo/hello HTTP/1.0\\r\\nHost: localhost\\r\\n\\r\\n" >&3
-        cat <&3' > hello.http
-    grep -q '^HTTP/1\.[01] 200 ' hello.http
-    grep -Fx 'Hello from a NuGet feature.' hello.http
+    fetch /demo/hello
+    grep -Fx 'Hello from a NuGet feature.' response.http
+    # Files from the package's wwwroot use the address the .NET SDK gives them.
+    fetch /_content/CShells.Host.Tests.Hello/hello.css
+    grep -qi '^Content-Type: text/css' response.http
+    grep -Fx 'body { color: navy; }' response.http
+    fetch /any/page
+    grep -Fx 'hello.css in web root: True' response.http
+    # The SDK packs scoped CSS under a fingerprinted name and records the plain address in its map.
+    if [[ -z "$network" ]]; then
+        fetch /_content/CShells.Host.Tests.Hello/CShells.Host.Tests.Hello.bundle.scp.css
+        grep -F 'color: teal' response.http
+    fi
     docker rm -f "$container" >/dev/null
     container=
 }
@@ -150,6 +168,8 @@ container=
 id=cshells.host.tests.hello
 mkdir -p "https/flat/$id/1.0.0"
 mv "profile/packages/$id.1.0.0.nupkg" "https/flat/$id/1.0.0/"
+# Packages made with .NET 8 and earlier have only the asset list, not this endpoint map.
+zip -qd "https/flat/$id/1.0.0/$id.1.0.0.nupkg" build/Microsoft.AspNetCore.StaticWebAssetEndpoints.props
 for file in profile/profile-desired.json profile/nuplane.lock.json; do
     jq --arg id "$id" '.packages |= map(select((.id|ascii_downcase) != $id))' "$file" >updated.json
     mv updated.json "$file"

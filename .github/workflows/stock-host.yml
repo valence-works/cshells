@@ -15,7 +15,7 @@ concurrency:
 
 env:
   STOCK_HOST_IMAGE: ghcr.io/valence-works/cshells-host
-  HOST_VERSION: '0.0.36'
+  HOST_VERSION: '0.0.37'
 
 jobs:
   verify:

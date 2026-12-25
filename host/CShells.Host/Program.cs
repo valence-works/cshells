@@ -5,6 +5,7 @@ using CShells.AspNetCore.Features;
 using CShells.DependencyInjection;
 using CShells.Features;
 using CShells.Nuplane;
+using Microsoft.Extensions.FileProviders;
 using Nuplane;
 using Nuplane.Loading;
 using Nuplane.Loading.Hosting.Builder;
@@ -102,9 +103,23 @@ builder.Services.AddCShellsAspNetCore(shells => shells
         routing.ExcludePaths = ["/health/live", "/health/ready"];
     }));
 
+builder.Services.AddSingleton<PackageStaticAssets>();
+builder.Services.AddHostedService(services => services.GetRequiredService<PackageStaticAssets>());
 builder.Services.AddSingleton<ShellReadiness>();
 builder.Services.AddHostedService(services => services.GetRequiredService<ShellReadiness>());
 var app = builder.Build();
+var packageAssets = app.Services.GetRequiredService<PackageStaticAssets>();
+// asp-append-version looks files up in the web root.
+app.Environment.WebRootFileProvider = new CompositeFileProvider(app.Environment.WebRootFileProvider, packageAssets);
+app.UseStaticFiles(new StaticFileOptions
+{
+    FileProvider = packageAssets,
+    // The package author chose to publish these files, so serve every type.
+    ServeUnknownFileTypes = true,
+    DefaultContentType = "application/octet-stream"
+});
+// Match routes after static files. Otherwise a feature's catch-all route hides them.
+app.UseRouting();
 app.MapGet("/health/live", () => Results.Ok(new { status = "live" }));
 app.MapGet("/health/ready", (ShellReadiness check) =>
     check.Ready ? Results.Ok(new { status = "ready" }) : Results.StatusCode(503));
