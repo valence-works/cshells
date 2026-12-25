@@ -177,3 +177,9 @@ When asked to review or address PR review comments, think critically about each 
 <!-- SPECKIT START -->
 For the active work unit, read `specs/025-returned-generation/plan.md`.
 <!-- SPECKIT END -->
+
+## Cross-harness coordination (Issue Bus Lite v1.0)
+
+For owner-approved coordination scope, read the [canonical AGENTS.md](https://github.com/elsa-workflows/.github/blob/973da9e57dacfef46249122ca99748bfd3c5e8b1/AGENTS.md), [pinned Issue Bus Lite protocol](https://github.com/elsa-workflows/.github/blob/973da9e57dacfef46249122ca99748bfd3c5e8b1/coordination/PROTOCOL.md), and [onboarding and rollout](https://github.com/elsa-workflows/.github/blob/973da9e57dacfef46249122ca99748bfd3c5e8b1/coordination/ONBOARDING.md). Preserve all current local instructions, exact historical claims, human assignments, approved role/decision rights, review and CI gates, and explicit owner exceptions. The reference is documentation adoption only; no activation, permission, identity, reviewer, merge or release authority is implied. Owner-verified registry, applicable compatibility pilot, reconciliation and explicit repository-scoped restart are required before new v1 writer/reviewer activation. Preserve existing work and holds; do not create competing branches, PRs or claims.
+
+Retain package boundaries, test commands, local review-comment handling, and the [existing quality loop and audit roadmap](https://github.com/valence-works/cshells/issues/209). Preserve `audit:approved` as its existing local approval marker and incumbent custody; it is not an exact canonical claim or new merge authority. Before activation, reconcile the existing reviewer/fixer schedule and label semantics with the single scoped triage routine and canonical pickup rules; do not duplicate or restart the local routines or silently convert labels.
