@@ -108,10 +108,16 @@ builder.Services.AddHostedService(services => services.GetRequiredService<Packag
 builder.Services.AddSingleton<ShellReadiness>();
 builder.Services.AddHostedService(services => services.GetRequiredService<ShellReadiness>());
 var app = builder.Build();
-// Shells see package files through the web root too, so asp-append-version works.
-app.Environment.WebRootFileProvider = new CompositeFileProvider(
-    app.Environment.WebRootFileProvider, app.Services.GetRequiredService<PackageStaticAssets>());
-app.UseStaticFiles();
+var packageAssets = app.Services.GetRequiredService<PackageStaticAssets>();
+// asp-append-version looks files up in the web root.
+app.Environment.WebRootFileProvider = new CompositeFileProvider(app.Environment.WebRootFileProvider, packageAssets);
+app.UseStaticFiles(new StaticFileOptions
+{
+    FileProvider = packageAssets,
+    // The package author chose to publish these files, so serve every type.
+    ServeUnknownFileTypes = true,
+    DefaultContentType = "application/octet-stream"
+});
 // Match routes after static files. Otherwise a feature's catch-all route hides them.
 app.UseRouting();
 app.MapGet("/health/live", () => Results.Ok(new { status = "live" }));

@@ -2,11 +2,23 @@ using CShells.AspNetCore.Features;
 using CShells.Features;
 using CShells.Lifecycle;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 
 namespace CShells.Host.Tests;
+
+// A catch-all route must not hide package files. Razor's asp-append-version needs them in the web root.
+[ShellFeature("CatchAll")]
+public sealed class CatchAllFeature : IWebShellFeature
+{
+    public void ConfigureServices(IServiceCollection services) { }
+
+    public void MapEndpoints(IEndpointRouteBuilder endpoints, IHostEnvironment? environment)
+        => endpoints.MapGet("/{**path}", (IWebHostEnvironment host) =>
+            $"hello.css in web root: {host.WebRootFileProvider.GetFileInfo("_content/CShells.Host.Tests.Hello/hello.css").Exists}");
+}
 
 [ShellFeature("Hello")]
 public sealed class HelloFeature : IWebShellFeature

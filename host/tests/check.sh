@@ -25,7 +25,7 @@ dotnet restore tests/Hello --locked-mode --configfile NuGet.Config
 dotnet pack tests/Hello --no-restore -p:PackageVersion=1.0.0 -c Release -o "$proof/feed"
 mkdir "$proof/context"
 cat > "$proof/context/shells.json" <<'JSON'
-{"CShells":{"Shells":{"default":{"Values":{"Route":"demo"},"Configuration":{"WebRouting":{"Path":"$value:Route"}},"Features":{"Hello":true}}}}}
+{"CShells":{"Shells":{"default":{"Values":{"Route":"demo"},"Configuration":{"WebRouting":{"Path":"$value:Route"}},"Features":{"Hello":true}},"root":{"Configuration":{"WebRouting":{"Path":""}},"Features":{"CatchAll":true}}}}}
 JSON
 cat > "$proof/NuGet.Config" <<'XML'
 <configuration>
@@ -93,6 +93,8 @@ verify() {
     fetch /_content/CShells.Host.Tests.Hello/hello.css
     grep -qi '^Content-Type: text/css' response.http
     grep -Fx 'body { color: navy; }' response.http
+    fetch /any/page
+    grep -Fx 'hello.css in web root: True' response.http
     # The SDK packs scoped CSS under a fingerprinted name and records the plain address in its map.
     if [[ -z "$network" ]]; then
         fetch /_content/CShells.Host.Tests.Hello/CShells.Host.Tests.Hello.bundle.scp.css
@@ -166,7 +168,7 @@ container=
 id=cshells.host.tests.hello
 mkdir -p "https/flat/$id/1.0.0"
 mv "profile/packages/$id.1.0.0.nupkg" "https/flat/$id/1.0.0/"
-# SDKs before .NET 9 pack wwwroot without this map.
+# Packages made with .NET 8 and earlier have only the asset list, not this endpoint map.
 zip -qd "https/flat/$id/1.0.0/$id.1.0.0.nupkg" build/Microsoft.AspNetCore.StaticWebAssetEndpoints.props
 for file in profile/profile-desired.json profile/nuplane.lock.json; do
     jq --arg id "$id" '.packages |= map(select((.id|ascii_downcase) != $id))' "$file" >updated.json

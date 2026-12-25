@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Xml.Linq;
 using Microsoft.Extensions.FileProviders;
 using Microsoft.Extensions.FileProviders.Physical;
@@ -12,7 +13,6 @@ internal sealed class PackageStaticAssets(IActivePackageCatalog catalog, ILogger
     : IHostedService, IFileProvider
 {
     private const string AssetFolder = "staticwebassets";
-    private const string AssetFolderInMap = @"$(MSBuildThisFileDirectory)..\staticwebassets\";
     private volatile Dictionary<string, FileInfo> files = [];
 
     // Runs after Nuplane has installed the packages and before the server accepts requests.
@@ -21,12 +21,27 @@ internal sealed class PackageStaticAssets(IActivePackageCatalog catalog, ILogger
         var found = new Dictionary<string, FileInfo>(StringComparer.OrdinalIgnoreCase);
         var snapshot = await catalog.GetActivePackagesAsync(cancellationToken);
         foreach (var package in snapshot.Packages)
-        foreach (var (address, file) in Read(package))
         {
-            if (!file.Exists)
-                logger.LogWarning("Package {Package} lists {Address}, but does not contain {File}", package.PackageId, address, file.FullName);
-            else if (!found.TryAdd(address, file))
-                logger.LogWarning("Package {Package} cannot serve {Address}: another file already uses that address", package.PackageId, address);
+            if (!Directory.Exists(Path.Combine(package.InstallPath, AssetFolder)))
+                continue;
+            (string Address, FileInfo File)[] assets;
+            try
+            {
+                assets = Read(package);
+            }
+            catch (Exception error)
+            {
+                // The package's features can still work, so do not stop the host.
+                logger.LogError(error, "The static files of package {Package} are not served because their addresses could not be read", package.PackageId);
+                continue;
+            }
+            foreach (var (address, file) in assets)
+            {
+                if (!file.Exists)
+                    logger.LogWarning("Package {Package} lists {Address}, but does not contain {File}", package.PackageId, address, file.FullName);
+                else if (!found.TryAdd(address, file))
+                    logger.LogWarning("Package {Package} cannot serve {Address}: another file already uses that address", package.PackageId, address);
+            }
         }
         files = found;
     }
@@ -41,35 +56,59 @@ internal sealed class PackageStaticAssets(IActivePackageCatalog catalog, ILogger
 
     public IChangeToken Watch(string filter) => NullChangeToken.Singleton;
 
-    private static IEnumerable<(string Address, FileInfo File)> Read(ActivePackage package)
+    // The SDK version and the target framework decide which of these maps a package contains.
+    private static (string Address, FileInfo File)[] Read(ActivePackage package)
     {
-        var folder = Path.Combine(package.InstallPath, AssetFolder);
-        if (!Directory.Exists(folder))
-            return [];
+        var build = Path.Combine(package.InstallPath, "build");
 
-        // SDKs since .NET 9 record every address, including the plain name of a file packed under a fingerprinted one.
-        var map = Path.Combine(package.InstallPath, "build", "Microsoft.AspNetCore.StaticWebAssetEndpoints.props");
-        if (File.Exists(map))
-            return
-            [
-                .. from endpoint in XDocument.Load(map).Descendants("StaticWebAssetEndpoint")
-                   // Endpoints with selectors are alternatives, such as a compressed copy, for the same address.
-                   where endpoint.Element("Selectors")?.Value is null or "" or "[]"
-                   select (endpoint.Attribute("Include")!.Value, new FileInfo(Path.Combine(folder, AssetPath(endpoint))))
-            ];
+        // .NET 11
+        var manifest = Directory.Exists(build) ? Directory.EnumerateFiles(build, "*.PackageAssets.json").FirstOrDefault() : null;
+        if (manifest is not null)
+        {
+            using var json = File.OpenRead(manifest);
+            return JsonSerializer.Deserialize<AssetManifest>(json)!.Endpoints
+                .Where(endpoint => endpoint.Selectors is not { Length: > 0 })
+                .Select(endpoint => (endpoint.Route, FileIn(package, endpoint.AssetFile)))
+                .ToArray();
+        }
 
-        return Directory.EnumerateFiles(folder, "*", SearchOption.AllDirectories)
-            .Select(path => ($"_content/{package.PackageId}/{Path.GetRelativePath(folder, path).Replace('\\', '/')}", new FileInfo(path)));
+        // .NET 9 and 10. A file packed under a fingerprinted name has its plain address only here.
+        var endpoints = Path.Combine(build, "Microsoft.AspNetCore.StaticWebAssetEndpoints.props");
+        if (File.Exists(endpoints))
+            return XDocument.Load(endpoints).Descendants("StaticWebAssetEndpoint")
+                .Where(endpoint => endpoint.Element("Selectors")?.Value is null or "" or "[]")
+                .Select(endpoint => (endpoint.Attribute("Include")!.Value, FileIn(package, PathInPackage(endpoint.Element("AssetFile")?.Value))))
+                .ToArray();
+
+        // .NET 8 and earlier. Files keep their own names here, and older SDKs may list them as a wildcard.
+        var assets = Path.Combine(build, "Microsoft.AspNetCore.StaticWebAssets.props");
+        if (File.Exists(assets) && XDocument.Load(assets).Descendants("BasePath").FirstOrDefault() is { } basePath)
+        {
+            var folder = Path.Combine(package.InstallPath, AssetFolder);
+            return Directory.EnumerateFiles(folder, "*", SearchOption.AllDirectories)
+                .Select(path => ($"{basePath.Value.Trim('/')}/{Path.GetRelativePath(folder, path).Replace('\\', '/')}".TrimStart('/'),
+                    new FileInfo(path)))
+                .ToArray();
+        }
+
+        throw new InvalidOperationException("The package has no static file map in a format that this host knows.");
     }
 
-    // The map holds an MSBuild expression: $([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)..\staticwebassets\css\site.css'))
-    private static string AssetPath(XElement endpoint)
+    private static FileInfo FileIn(ActivePackage package, string path) =>
+        new(Path.Combine(package.InstallPath, path.Replace('\\', '/')));
+
+    // The endpoint map names a file by an MSBuild expression:
+    // $([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)..\staticwebassets\css\site.css'))
+    private static string PathInPackage(string? expression)
     {
-        var expression = endpoint.Element("AssetFile")?.Value ?? "";
-        var start = expression.IndexOf(AssetFolderInMap, StringComparison.OrdinalIgnoreCase);
-        var end = expression.LastIndexOf("'))", StringComparison.Ordinal);
-        if (start < 0 || end < start)
-            throw new InvalidOperationException($"The static asset map has an unknown file expression: '{expression}'.");
-        return expression[(start + AssetFolderInMap.Length)..end].Replace('\\', '/');
+        const string prefix = @"$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)..\";
+        const string suffix = "'))";
+        return expression is not null && expression.StartsWith(prefix, StringComparison.Ordinal) && expression.EndsWith(suffix, StringComparison.Ordinal)
+            ? expression[prefix.Length..^suffix.Length]
+            : throw new InvalidOperationException($"The static file map has an unknown file expression: '{expression}'.");
     }
+
+    // Endpoints with selectors are alternatives for the same address, such as a compressed copy.
+    private sealed record AssetManifest(AssetEndpoint[] Endpoints);
+    private sealed record AssetEndpoint(string Route, string AssetFile, JsonElement[]? Selectors);
 }
