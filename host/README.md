@@ -1,6 +1,6 @@
 # CShells Host
 
-Use the non-root .NET 10 image `ghcr.io/valence-works/cshells-host:0.0.36` on Linux ARM64 or AMD64. Pin its index digest when building a distribution. The host listens on port 8080. Docker health runs `--health-probe` against `/health/ready`, which reports the last background check. The host checks feature discovery and activates configured shells independently of Docker. Health requests never list or activate shells. A routed application request can activate a cold shell. `/health/live` only checks the process.
+Use the non-root .NET 10 image `ghcr.io/valence-works/cshells-host:0.0.37` on Linux ARM64 or AMD64. Pin its index digest when building a distribution. The host listens on port 8080. Docker health runs `--health-probe` against `/health/ready`, which reports the last background check. The host checks feature discovery and activates configured shells independently of Docker. Health requests never list or activate shells. A routed application request can activate a cold shell. `/health/live` only checks the process.
 
 ## Build a profile
 
