@@ -24,23 +24,20 @@ internal sealed class PackageStaticAssets(IActivePackageCatalog catalog, ILogger
         {
             if (!Directory.Exists(Path.Combine(package.InstallPath, AssetFolder)))
                 continue;
-            (string Address, FileInfo File)[] assets;
             try
             {
-                assets = Read(package);
+                foreach (var (address, file) in Read(package))
+                {
+                    if (!file.Exists)
+                        logger.LogWarning("Package {Package} lists {Address}, but does not contain {File}", package.PackageId, address, file.FullName);
+                    else if (!found.TryAdd(address, file))
+                        logger.LogWarning("Package {Package} cannot serve {Address}: another file already uses that address", package.PackageId, address);
+                }
             }
             catch (Exception error)
             {
                 // The package's features can still work, so do not stop the host.
-                logger.LogError(error, "The static files of package {Package} are not served because their addresses could not be read", package.PackageId);
-                continue;
-            }
-            foreach (var (address, file) in assets)
-            {
-                if (!file.Exists)
-                    logger.LogWarning("Package {Package} lists {Address}, but does not contain {File}", package.PackageId, address, file.FullName);
-                else if (!found.TryAdd(address, file))
-                    logger.LogWarning("Package {Package} cannot serve {Address}: another file already uses that address", package.PackageId, address);
+                logger.LogError(error, "Not all static files of package {Package} are served because their addresses could not be read", package.PackageId);
             }
         }
         files = found;
